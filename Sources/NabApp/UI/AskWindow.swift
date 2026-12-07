@@ -107,6 +107,8 @@ final class AskWindowController {
     private let openLibrary: ([String]) -> Void
     private let openVideo: (String, TimeInterval) -> Void
     private var monitors: [Any] = []
+    /// Another application coming to the front (T8.4); installed with the monitors.
+    private var appObserver: NSObjectProtocol?
     /// Where the window was last put by the user, per screen: the top left corner. In memory only (T2.5).
     private var remembered: [UInt32: NSPoint] = [:]
     /// The top left corner the app itself last set; a move that leaves it is the user's.
@@ -267,6 +269,7 @@ final class AskWindowController {
             case "escape": handle(.escape)
             case "close": handle(.closeCommand)
             case "outside": handle(.outsideClick)
+            case "appswitch": handle(.appSwitch)
             case "summarize": summarizeNow()
             case "strip":
                 let rows = AskLayout.strip(
@@ -350,6 +353,8 @@ final class AskWindowController {
     private func removeMonitors() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
+        if let appObserver { NSWorkspace.shared.notificationCenter.removeObserver(appObserver) }
+        appObserver = nil
     }
 
     /// Follows a timecode from an answer: it plays through the router and the window stays, or with ⌘ held opens the
@@ -582,6 +587,13 @@ final class AskWindowController {
     private func install() {
         removeMonitors()
         if !UIProbe.ignoresOutsideClicks { installClickMonitors() }
+        appObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let isNab = app?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            MainActor.assumeIsolated { if !isNab { self?.handle(.appSwitch) } }
+        }
         monitors.append(
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, event.window === self.panel else { return event }

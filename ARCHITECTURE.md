@@ -245,7 +245,7 @@ A new save under the same id cancels the waiting removal. While the library is i
 nothing goes until the user asks or presses Summarize (⌘↩ or the button; `nab://ask?q=` only pre-fills the field). The
 **Summarize** buttons in the library are the exception: they send at once, and are named for it.
 
-The window is either shown or hidden. `AskPresence` (`NabCore`) is a table of events (a click outside, Esc, a close
+The window is either shown or hidden. `AskPresence` (`NabCore`) is a table of events (a click outside, another app coming to the front, Esc, a close
 command, the shortcut, an opening) and what each does; an answer being written changes none of them, and streaming and
 saving stay in `Assistant`, so closing the window never stops an answer. ⌃⌥S reads the front tab first
 (`AskScope.shortcutTarget`): a supported item is added to the session and the library, quietly when it is already
@@ -263,7 +263,8 @@ do not reach the text field either. The controller installs a local `keyDown` mo
 itself: Esc and ⌘W close, ⌘. stops the answer, ⇥ switches scope while the choice is offered, ⌘P pins the window, ⌘O
 opens the chat in the library, ⌘1 and ⌘2 open the chats in the strip, ⌘C copies a selection or else the last message on
 screen, and ⌘V, ⌘X, ⌘A and ⌘Z go to the field. A mouse click outside the panel (global and local monitors) closes it
-unless it is pinned, except a click in the mini player; following a timecode leaves it open.
+unless it is pinned, except a click in the mini player; another application coming to the front closes it the same way.
+Following a timecode leaves it open, whether the click or the browser coming forward is what the window sees.
 
 An answer that ends while its chat is not on screen is unread (`Assistant.unseen`). The rack shows a card for it (the
 first item's thumbnail, the title, "Answer ready" or "Couldn't answer"), the menu bar icon keeps a dot, and the menu bar

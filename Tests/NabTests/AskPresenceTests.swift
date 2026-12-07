@@ -17,6 +17,9 @@ import Testing
         #expect(next(.window, .outsideClick, ctx()) == .hidden)
         // 2. window · pin on | outsideClick -> window
         #expect(next(.window, .outsideClick, ctx(pinned: true)) == .window)
+        // 2b. window · pin off | appSwitch -> hidden; pin on -> window
+        #expect(next(.window, .appSwitch, ctx()) == .hidden)
+        #expect(next(.window, .appSwitch, ctx(pinned: true)) == .window)
         // 3. window | escape · shortcut · closeCommand -> hidden
         for pinned in [false, true] {
             #expect(next(.window, .escape, ctx(pinned: pinned)) == .hidden)
@@ -32,7 +35,7 @@ import Testing
 
     @Test func pairsOutsideTheTableChangeNothing() {
         for context in [ctx(), ctx(pinned: true), ctx(since: 1)] {
-            for event in [AskEvent.escape, .outsideClick, .closeCommand] {
+            for event in [AskEvent.escape, .outsideClick, .closeCommand, .appSwitch] {
                 #expect(next(.hidden, event, context) == .hidden)
             }
         }
@@ -41,6 +44,9 @@ import Testing
     @Test func aCitationGuardKeepsTheWindowOnAnOutsideClick() {
         #expect(next(.window, .outsideClick, ctx(since: 1)) == .window)
         #expect(next(.window, .outsideClick, ctx(since: AskScope.citationGrace + 1)) == .hidden)
+        // The browser coming forward after a timecode click is an app switch the guard covers too.
+        #expect(next(.window, .appSwitch, ctx(since: 1)) == .window)
+        #expect(next(.window, .appSwitch, ctx(since: AskScope.citationGrace + 1)) == .hidden)
     }
 
     @Test func theShortcutTargetFollowsTheFrontTabFirst() {

@@ -11,6 +11,8 @@ public enum AskEvent: Equatable, Sendable {
     case outsideClick
     case escape
     case closeCommand
+    /// Another application came to the front (⌘-Tab, the Dock, Mission Control).
+    case appSwitch
     case shortcut
     /// A new opening through `show(ids:/focus:)`.
     case opened
@@ -34,7 +36,8 @@ extension AskPresence {
         switch (presence, event) {
         case (_, .opened):
             return .window
-        case (.window, .outsideClick):
+        case (.window, .outsideClick), (.window, .appSwitch):
+            // Following a timecode brings the browser forward; that is not the user leaving.
             if context.pinned { return .window }
             return AskScope.closesOnOutsideClick(sinceCitation: context.sinceCitation) ? .hidden : .window
         case (.window, .escape), (.window, .shortcut), (.window, .closeCommand):
