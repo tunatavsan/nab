@@ -105,4 +105,11 @@ public struct TranscriptSearch: Sendable {
     public static func chapterIndex(at seconds: TimeInterval, in chapters: [Chapter]) -> Int? {
         chapters.lastIndex { $0.start <= seconds + 0.5 }
     }
+
+    /// The moment a click on the timeline points at (U-21): its share of the width times the length, kept inside the
+    /// video. Nothing for a timeline with no width yet.
+    public static func moment(atX x: Double, width: Double, total: TimeInterval) -> TimeInterval? {
+        guard width > 0, total > 0 else { return nil }
+        return min(max(x / width, 0), 1) * total
+    }
 }

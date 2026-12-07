@@ -34,6 +34,8 @@ final class StatusController {
     private let assistant: Assistant
     private var panel: FloatingPanel!
     private var monitors: [Any] = []
+    /// The row ↑ and ↓ have picked while the panel is open (U-15).
+    private let keys = PanelKeys()
     private let light = CAShapeLayer()
     /// The unseen-answer dot (T3.1): a steady lime dot at the icon's lower right.
     private let dot = CAShapeLayer()
@@ -59,7 +61,7 @@ final class StatusController {
             cornerRadius: Radius.ring
         ) {
             MenuPanelView(
-                center: center, assistant: assistant,
+                center: center, assistant: assistant, keys: keys,
                 actions: Actions(
                     nabFrontTab: { [weak self] in
                         self?.close()
@@ -203,6 +205,29 @@ final class StatusController {
     /// A panel on its way out counts as closed, so the next click or `nab://menu` opens it again.
     private var isShown: Bool { panel.isVisible && !panel.isClosing }
 
+    /// ↑, ↓ and ↩ over the panel's rows: the Answers rows first, then the session's visible records.
+    private func handleRowKey(_ key: Int) -> Bool {
+        let answers = assistant.panelAnswers(entries: center.entries).prefix(PanelLayout.maxAnswerRows)
+        let records = center.tray.prefix(PanelLayout.visibleTrayRows)
+        let rows = PanelLayout.keyRows(answers: answers.count, tray: records.count)
+        switch key {
+        case kVK_DownArrow, kVK_UpArrow:
+            guard rows > 0 else { return false }
+            keys.row = PanelLayout.step(from: keys.row, by: key == kVK_DownArrow ? 1 : -1, rows: rows)
+            UIProbe.log("panel key row=\(keys.row.map(String.init) ?? "none") of=\(rows)")
+            return true
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            guard let row = keys.row, row < rows else { return false }
+            if row < answers.count { return openAnswer(at: row) }
+            let entry = records[records.startIndex + row - answers.count]
+            close()
+            actions.openLibrary(entry.id)
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Opens the chat of the n-th (0-based) row of the Answers cell, as a click on it or ⌘1…⌘3 would.
     @discardableResult
     private func openAnswer(at index: Int) -> Bool {
@@ -229,6 +254,7 @@ final class StatusController {
     private func open() {
         removeMonitors()
         if !panel.isVisible { panel.place(below: anchorRect) }
+        keys.row = nil
         panel.present()
         panel.makeKey()
         if !UIProbe.ignoresOutsideClicks {
@@ -242,6 +268,13 @@ final class StatusController {
                 // Only the panel's own Esc; in the library or the floating window it belongs to them.
                 if event.keyCode == UInt16(kVK_Escape), event.window === self?.panel {
                     self?.close()
+                    return nil
+                }
+                // ↑ and ↓ pick a row of the Answers and session cells, ↩ opens it (U-15).
+                if event.window === self?.panel,
+                    event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                    self?.handleRowKey(Int(event.keyCode)) == true
+                {
                     return nil
                 }
                 // ⌘1…⌘3 open the Answers rows (T3.2).
@@ -494,9 +527,15 @@ extension Assistant {
 
 // MARK: Panel
 
+/// The row the arrow keys picked in the menu bar panel; nil until one is pressed.
+@MainActor @Observable final class PanelKeys {
+    var row: Int?
+}
+
 private struct MenuPanelView: View {
     let center: CaptureCenter
     let assistant: Assistant
+    let keys: PanelKeys
     let actions: StatusController.Actions
 
     var body: some View {
@@ -505,11 +544,13 @@ private struct MenuPanelView: View {
         VStack(spacing: PanelMetrics.gap) {
             if !answers.isEmpty {
                 cell(
-                    AnswersCell(answers: answers, actions: actions),
+                    AnswersCell(answers: answers, keyed: keys.row, actions: actions),
                     height: PanelMetrics.answersHeight(rows: answers.count))
             }
             cell(
-                SessionCell(center: center, assistant: assistant, tray: tray, actions: actions),
+                SessionCell(
+                    center: center, assistant: assistant, tray: tray,
+                    keyed: keys.row.map { $0 - min(answers.count, PanelLayout.maxAnswerRows) }, actions: actions),
                 height: PanelMetrics.sessionHeight(rows: tray.count))
             actionButtons(tray)
                 .frame(height: PanelMetrics.actionsHeight)
@@ -548,12 +589,15 @@ private struct MenuPanelView: View {
                     .disabled(!ready)
                 if assistant.needsProviderChoice {
                     // No AI to ask yet: the same button opens the chooser.
-                    NabButton("Set up AI", combo: key(.summarize), kind: .primary, size: .tile) {
+                    NabButton(RackText.askButton(needsSetup: true), combo: key(.summarize), kind: .primary, size: .tile)
+                    {
                         actions.summarize(center.sessionSummaryIDs())
                     }
                     .disabled(!ready)
                 } else {
-                    NabButton("Ask AI", combo: key(.summarize), kind: .primary, size: .tile) {
+                    NabButton(
+                        RackText.askButton(needsSetup: false), combo: key(.summarize), kind: .primary, size: .tile
+                    ) {
                         actions.ask(center.sessionSummaryIDs())
                     }
                     .disabled(!ready)
@@ -584,6 +628,8 @@ private struct MenuPanelView: View {
 /// The cell above the session: the newest chats, those being written or not yet seen first.
 private struct AnswersCell: View {
     let answers: [PanelAnswer]
+    /// The row the arrow keys picked, counted in this cell.
+    let keyed: Int?
     let actions: StatusController.Actions
 
     var body: some View {
@@ -602,7 +648,9 @@ private struct AnswersCell: View {
             .frame(height: PanelMetrics.headerHeight)
             VStack(spacing: 0) {
                 ForEach(Array(answers.enumerated()), id: \.element.id) { index, answer in
-                    AnswerRow(answer: answer, number: index + 1) { actions.openChat(answer.entryIDs) }
+                    AnswerRow(answer: answer, number: index + 1, keyed: keyed == index) {
+                        actions.openChat(answer.entryIDs)
+                    }
                 }
             }
         }
@@ -615,6 +663,8 @@ private struct AnswerRow: View {
     let answer: PanelAnswer
     /// 1-based position; ⌘ and this number open the row while the panel is open.
     let number: Int
+    /// Picked with the arrow keys: drawn as if hovered.
+    let keyed: Bool
     let action: () -> Void
     @State private var hovering = false
 
@@ -639,7 +689,9 @@ private struct AnswerRow: View {
             .padding(.horizontal, 2)
             .padding(.vertical, 4)
             .frame(height: PanelMetrics.rowHeight)
-            .background(hovering ? Palette.hover : .clear, in: .rect(cornerRadius: Radius.row, style: .continuous))
+            .background(
+                hovering || keyed ? Palette.hover : .clear, in: .rect(cornerRadius: Radius.row, style: .continuous)
+            )
             .contentShape(.rect)
         }
         .buttonStyle(PressableStyle(scale: 0.98))
@@ -664,6 +716,8 @@ private struct SessionCell: View {
     let center: CaptureCenter
     let assistant: Assistant
     let tray: [Entry]
+    /// The row the arrow keys picked, counted in this cell (negative while it is in the Answers cell).
+    let keyed: Int?
     let actions: StatusController.Actions
 
     var body: some View {
@@ -675,11 +729,12 @@ private struct SessionCell: View {
                     empty
                 } else {
                     VStack(spacing: 0) {
-                        ForEach(tray.prefix(PanelLayout.visibleTrayRows)) { entry in
+                        ForEach(Array(tray.prefix(PanelLayout.visibleTrayRows).enumerated()), id: \.element.id) {
+                            index, entry in
                             TrayRow(
                                 entry: entry, onClipboard: entry.id == clipboardID, center: center,
                                 hasChat: assistant.conversation([entry.id])?.messages.isEmpty == false,
-                                actions: actions
+                                keyed: keyed == index, actions: actions
                             ) {
                                 actions.openLibrary(entry.id)
                             }
@@ -782,6 +837,8 @@ private struct TrayRow: View {
     let onClipboard: Bool
     let center: CaptureCenter
     let hasChat: Bool
+    /// Picked with the arrow keys: drawn as if hovered.
+    let keyed: Bool
     let actions: StatusController.Actions
     let action: () -> Void
     @State private var hovering = false
@@ -803,7 +860,9 @@ private struct TrayRow: View {
             .padding(.horizontal, 2)
             .padding(.vertical, 4)
             .frame(height: PanelMetrics.rowHeight)
-            .background(hovering ? Palette.hover : .clear, in: .rect(cornerRadius: Radius.row, style: .continuous))
+            .background(
+                hovering || keyed ? Palette.hover : .clear, in: .rect(cornerRadius: Radius.row, style: .continuous)
+            )
             .contentShape(.rect)
         }
         .buttonStyle(PressableStyle(scale: 0.98))

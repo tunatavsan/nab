@@ -261,7 +261,7 @@ unless it is pinned, except a click in the mini player; following a timecode lea
 An answer that ends while its chat is not on screen is unread (`Assistant.unseen`). The rack shows a card for it (the
 first item's thumbnail, the title, "Answer ready" or "Couldn't answer"), the menu bar icon keeps a dot, and the menu bar
 panel's Answers cell lists the chats being written, then the unread ones, then the latest (`PanelLayout`), each one
-click, or ⌘1 to ⌘3, from its chat.
+click, or ⌘1 to ⌘3, from its chat; ↑ and ↓ walk the Answers rows and the session's records, and ↩ opens the one picked.
 
 ### Motion
 

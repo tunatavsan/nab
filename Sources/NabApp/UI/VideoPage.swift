@@ -264,56 +264,12 @@ struct RecordBody: View {
     private var timeline: some View {
         let active = position.flatMap { TranscriptSearch.chapterIndex(at: $0, in: chapters) }
         return VStack(alignment: .leading, spacing: Space.s) {
-            GeometryReader { proxy in
-                ZStack(alignment: .topLeading) {
-                    HStack(spacing: 2) {
-                        ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
-                            Capsule()
-                                .fill(
-                                    segment.chapter.map { $0 == active || $0 == hoveredChapter } == true
-                                        ? Palette.accent
-                                        : segment.chapter.map { $0 <= (active ?? -1) } ?? (position != nil)
-                                            ? Palette.inkSecondary : Palette.lineStrong
-                                )
-                                .frame(height: 3)
-                                .frame(maxWidth: .infinity)
-                                .layoutPriority(segment.length)
-                                .frame(width: max(2, segment.length / total * proxy.size.width - 2))
-                        }
-                    }
-                    .offset(y: 8)
-                    // One drawing for every hit: a common word has thousands, and a view each would stall the page.
-                    Canvas { context, size in
-                        for (index, match) in search.matches.enumerated() where index != current {
-                            let x = min(match.time / total, 1) * (size.width - 2)
-                            context.fill(
-                                Path(roundedRect: CGRect(x: x, y: 3, width: 2, height: 13), cornerRadius: 1),
-                                with: .color(Palette.accentSoft))
-                        }
-                        if let current, search.matches.indices.contains(current) {
-                            let x = min(search.matches[current].time / total, 1) * (size.width - 2)
-                            context.fill(
-                                Path(roundedRect: CGRect(x: x, y: 3, width: 2, height: 13), cornerRadius: 1),
-                                with: .color(Palette.accent))
-                        }
-                    }
-                    .allowsHitTesting(false)
-                }
-            }
-            .frame(height: 18)
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let point): hoveredChapter = chapter(atFraction: point.x, in: timelineWidth)
-                case .ended: hoveredChapter = nil
-                }
-            }
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.width
-            } action: {
-                timelineWidth = $0
-            }
+            // Without chapters there is no band to point at, unless find has hits to mark on it (U-21).
+            if !chapters.isEmpty || !search.matches.isEmpty { band(active: active) }
             HStack {
-                Text(chapterLine).font(Typeface.meta).foregroundStyle(Palette.inkTertiary).lineLimit(1)
+                if !chapters.isEmpty {
+                    Text(chapterLine).font(Typeface.meta).foregroundStyle(Palette.inkTertiary).lineLimit(1)
+                }
                 Spacer(minLength: Space.m)
                 Text(timeLine).font(Typeface.mono).foregroundStyle(Palette.inkTertiary)
             }
@@ -323,7 +279,71 @@ struct RecordBody: View {
         .padding(.bottom, 14)
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Timeline: \(chapterLine), \(timeLine)")
+        .accessibilityLabel(chapters.isEmpty ? "Timeline: \(timeLine)" : "Timeline: \(chapterLine), \(timeLine)")
+    }
+
+    /// The chapter bars and find's hits; a click scrolls the transcript to that moment.
+    private func band(active: Int?) -> some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .topLeading) {
+                HStack(spacing: 2) {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                        Capsule()
+                            .fill(
+                                segment.chapter.map { $0 == active || $0 == hoveredChapter } == true
+                                    ? Palette.accent
+                                    : segment.chapter.map { $0 <= (active ?? -1) } ?? (position != nil)
+                                        ? Palette.inkSecondary : Palette.lineStrong
+                            )
+                            .frame(height: 3)
+                            .frame(maxWidth: .infinity)
+                            .layoutPriority(segment.length)
+                            .frame(width: max(2, segment.length / total * proxy.size.width - 2))
+                    }
+                }
+                .offset(y: 8)
+                // One drawing for every hit: a common word has thousands, and a view each would stall the page.
+                Canvas { context, size in
+                    for (index, match) in search.matches.enumerated() where index != current {
+                        let x = min(match.time / total, 1) * (size.width - 2)
+                        context.fill(
+                            Path(roundedRect: CGRect(x: x, y: 3, width: 2, height: 13), cornerRadius: 1),
+                            with: .color(Palette.accentSoft))
+                    }
+                    if let current, search.matches.indices.contains(current) {
+                        let x = min(search.matches[current].time / total, 1) * (size.width - 2)
+                        context.fill(
+                            Path(roundedRect: CGRect(x: x, y: 3, width: 2, height: 13), cornerRadius: 1),
+                            with: .color(Palette.accent))
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(height: 18)
+        .contentShape(.rect)
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let point): hoveredChapter = chapter(atFraction: point.x, in: timelineWidth)
+            case .ended: hoveredChapter = nil
+            }
+        }
+        .onTapGesture { point in jump(toX: point.x) }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            timelineWidth = $0
+        }
+    }
+
+    /// A click on the timeline: the transcript scrolls to the passage at that moment, which the bars then point at.
+    private func jump(toX x: CGFloat) {
+        guard let time = TranscriptSearch.moment(atX: Double(x), width: Double(timelineWidth), total: total),
+            let target = (paragraphs.last { $0.start <= time + 0.5 } ?? paragraphs.first)?.start
+        else { return }
+        position = time
+        scroll = ScrollRequest(target: target)
+        UIProbe.log("timeline jump at=\(Int(time)) paragraph=\(Int(target))")
     }
 
     /// Bars of the timeline: one per chapter, or a single one.

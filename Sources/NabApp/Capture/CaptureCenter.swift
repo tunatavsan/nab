@@ -403,7 +403,7 @@ final class CaptureCenter {
         idleTask = nil
         persistSession()
         if announce {
-            show(.init(tone: .done, title: "New session", detail: "The next link starts a fresh set."))
+            show(.init(tone: .done, title: "Session ended", detail: "The next link starts a fresh set."))
         }
     }
 

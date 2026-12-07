@@ -87,6 +87,19 @@ public enum PanelLayout {
     /// How many records of a session do not fit under "+N more".
     public static func hiddenTrayRows(_ rows: Int) -> Int { max(0, rows - visibleTrayRows) }
 
+    /// The rows ↑ and ↓ move through: the Answers rows, then the session's visible records.
+    public static func keyRows(answers: Int, tray: Int) -> Int {
+        min(max(answers, 0), maxAnswerRows) + min(max(tray, 0), visibleTrayRows)
+    }
+
+    /// The row an arrow key lands on (U-15): the first press of ↓ takes the first row and of ↑ the last; a step past
+    /// either end stays where it is. Nothing without rows.
+    public static func step(from row: Int?, by delta: Int, rows: Int) -> Int? {
+        guard rows > 0 else { return nil }
+        guard let row, (0..<rows).contains(row) else { return delta < 0 ? rows - 1 : 0 }
+        return min(max(row + delta, 0), rows - 1)
+    }
+
     /// The session list: up to four rows, a "+N more" line when there are more, the empty text without rows.
     public static func listHeight(rows: Int, in g: PanelGeometry) -> CGFloat {
         guard rows > 0 else { return g.emptyHeight }

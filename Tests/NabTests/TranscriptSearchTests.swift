@@ -96,4 +96,14 @@ struct TranscriptSearchTests {
         // A stale position falls back to the plain count.
         #expect(hits.counterText(current: total) == "\(total)")
     }
+
+    @Test func aClickOnTheTimelinePointsAtItsShareOfTheVideo() {
+        #expect(TranscriptSearch.moment(atX: 50, width: 200, total: 600) == 150)
+        #expect(TranscriptSearch.moment(atX: 200, width: 200, total: 600) == 600)
+        // A click just outside the bars stays inside the video.
+        #expect(TranscriptSearch.moment(atX: -4, width: 200, total: 600) == 0)
+        #expect(TranscriptSearch.moment(atX: 230, width: 200, total: 600) == 600)
+        #expect(TranscriptSearch.moment(atX: 10, width: 0, total: 600) == nil)
+        #expect(TranscriptSearch.moment(atX: 10, width: 200, total: 0) == nil)
+    }
 }

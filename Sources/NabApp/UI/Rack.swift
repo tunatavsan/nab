@@ -16,7 +16,8 @@ final class RackController {
     private let presentation = RackPresentation()
 
     init(
-        center: CaptureCenter, anchor: @escaping () -> NSRect?, openLibrary: @escaping (String?) -> Void,
+        center: CaptureCenter, assistant: Assistant, anchor: @escaping () -> NSRect?,
+        openLibrary: @escaping (String?) -> Void,
         openSession: @escaping () -> Void, ask: @escaping ([String]) -> Void,
         openAnswer: @escaping (CaptureCenter.Toast.Answer) -> Void,
         dismissAnswer: @escaping (CaptureCenter.Toast.Answer) -> Void
@@ -28,7 +29,8 @@ final class RackController {
             size: NSSize(width: RackMetrics.width, height: RackMetrics.windowHeight(.message)), level: .statusBar
         ) {
             RackView(
-                center: center, presentation: presentation, openLibrary: openLibrary, openSession: openSession,
+                center: center, assistant: assistant, presentation: presentation, openLibrary: openLibrary,
+                openSession: openSession,
                 ask: ask, openAnswer: openAnswer, dismissAnswer: dismissAnswer)
         }
         observe { [weak self] in self?.sync() }
@@ -129,6 +131,7 @@ enum RackMetrics {
 
 private struct RackView: View {
     let center: CaptureCenter
+    let assistant: Assistant
     let presentation: RackPresentation
     let openLibrary: (String?) -> Void
     let openSession: () -> Void
@@ -193,6 +196,7 @@ private struct RackView: View {
                     openSession()
                 },
                 copyAll: { center.copySession() },
+                askLabel: RackText.askButton(needsSetup: assistant.needsProviderChoice),
                 askAI: { ask(center.sessionSummaryIDs()) }
             )
         case .answer:
@@ -466,6 +470,8 @@ private struct StackCard: View {
     let shortcuts: [ShortcutAction]
     let openSession: () -> Void
     let copyAll: () -> Void
+    /// "Ask AI", or "Set up AI" while there is no AI to ask (U-33).
+    let askLabel: String
     let askAI: () -> Void
 
     var body: some View {
@@ -505,7 +511,7 @@ private struct StackCard: View {
             }
             HStack(spacing: 6) {
                 NabButton("Copy all", combo: combo(.copySession), fullWidth: true, action: copyAll)
-                NabButton("Ask AI", combo: combo(.summarize), kind: .primary, fullWidth: true, action: askAI)
+                NabButton(askLabel, combo: combo(.summarize), kind: .primary, fullWidth: true, action: askAI)
             }
         }
         .padding(RackMetrics.cardPadding)

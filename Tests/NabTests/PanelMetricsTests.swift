@@ -105,4 +105,21 @@ import Testing
         #expect(RGB(hex: 0x454B53).contrast(with: light) >= 4.5)
         #expect(RGB(hex: 0x5C636C).contrast(with: light) >= 3)
     }
+
+    @Test func arrowKeysWalkTheAnswersThenTheSessionAndStopAtTheEnds() {
+        #expect(PanelLayout.keyRows(answers: 2, tray: 6) == 6)
+        #expect(PanelLayout.keyRows(answers: 5, tray: 1) == 4)
+        #expect(PanelLayout.keyRows(answers: 0, tray: 0) == 0)
+        // The first ↓ takes the first row, the first ↑ the last.
+        #expect(PanelLayout.step(from: nil, by: 1, rows: 5) == 0)
+        #expect(PanelLayout.step(from: nil, by: -1, rows: 5) == 4)
+        #expect(PanelLayout.step(from: 1, by: 1, rows: 5) == 2)
+        #expect(PanelLayout.step(from: 2, by: -1, rows: 5) == 1)
+        // Past either end it stays.
+        #expect(PanelLayout.step(from: 4, by: 1, rows: 5) == 4)
+        #expect(PanelLayout.step(from: 0, by: -1, rows: 5) == 0)
+        // A row that went away (the list shrank) starts over.
+        #expect(PanelLayout.step(from: 7, by: 1, rows: 3) == 0)
+        #expect(PanelLayout.step(from: nil, by: 1, rows: 0) == nil)
+    }
 }

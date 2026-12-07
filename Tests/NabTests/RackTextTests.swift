@@ -101,27 +101,6 @@ import Testing
         #expect(!ThumbBadge.metrics(forWidth: ThumbBadge.compactBelow).compact)
     }
 
-    @Test func earlierTodayCountsOnlyTodaysEntriesOutsideTheSession() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
-        func entry(_ id: String, at date: Date, inTray: Bool) -> Entry {
-            Entry(id: id, url: URL(string: "https://example.com/\(id)")!, addedAt: date, inTray: inTray)
-        }
-        let entries = [
-            entry("a", at: now, inTray: true),
-            entry("b", at: now.addingTimeInterval(-60), inTray: false),
-            entry("c", at: now.addingTimeInterval(-86_400 * 2), inTray: false),
-        ]
-        #expect(RackText.earlierTodayCount(entries, now: now, calendar: calendar) == 1)
-        #expect(RackText.earlierTodayEntries(entries, now: now, calendar: calendar).map(\.id) == ["b"])
-    }
-
-    @Test func earlierTodayNamesTheKinds() {
-        #expect(RackText.earlierToday(Tally(videos: 1)) == "Earlier today · 1 video")
-        #expect(RackText.earlierToday(Tally(videos: 2, photos: 2)) == "Earlier today · 2 videos and 2 photos")
-    }
-
     @Test func stackSubtitleFollowsTheClipboard() {
         #expect(RackText.stackSubtitle(copied: true) == "Latest one is on your clipboard")
         #expect(RackText.stackSubtitle(copied: false) == "Copy all puts them on your clipboard")
@@ -138,5 +117,10 @@ import Testing
         var entry = Entry(id: "youtube:a", url: bare.url)
         entry.capture = bare
         #expect(Tally([entry]) == Tally(items: 1))
+    }
+
+    @Test func theAskButtonSaysItSetsUpAIWhenThereIsNone() {
+        #expect(RackText.askButton(needsSetup: true) == "Set up AI")
+        #expect(RackText.askButton(needsSetup: false) == "Ask AI")
     }
 }

@@ -68,6 +68,9 @@ public enum RackText {
 
     public static func sessionLabel(_ tally: Tally) -> String { "Open the session, \(count(tally))" }
 
+    /// The button that asks about the session: with no AI to ask yet it says it sets one up (U-33).
+    public static func askButton(needsSetup: Bool) -> String { needsSetup ? "Set up AI" : "Ask AI" }
+
     /// "a", "a and b", "a, b and c" (or "a or b").
     public static func list(_ items: [String], _ conjunction: String = "and") -> String {
         guard items.count > 1 else { return items.first ?? "" }
@@ -96,25 +99,6 @@ public enum RackText {
     /// The headline of a finished card: where the context went, or just that it is ready.
     public static func clipboardTitle(copied: Bool) -> String {
         copied ? "On clipboard · ⌘V into any AI" : "Ready"
-    }
-
-    /// The saved items from today that sit outside the open session.
-    public static func earlierTodayEntries(
-        _ entries: [Entry], now: Date = .now, calendar: Calendar = .current
-    ) -> [Entry] {
-        entries.filter { !$0.inTray && calendar.isDate($0.addedAt, inSameDayAs: now) }
-    }
-
-    /// How many of them there are.
-    public static func earlierTodayCount(
-        _ entries: [Entry], now: Date = .now, calendar: Calendar = .current
-    ) -> Int {
-        earlierTodayEntries(entries, now: now, calendar: calendar).count
-    }
-
-    /// "Earlier today · 4 videos", "Earlier today · 2 photos".
-    public static func earlierToday(_ tally: Tally) -> String {
-        "Earlier today · \(count(tally))"
     }
 
     /// The line under "Session · 3 videos" on the stacked card.

@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.libraryWindow().showVideo(id, at: seconds)
         }
         rack = RackController(
-            center: center, anchor: { [weak self] in self?.status.anchorRect },
+            center: center, assistant: assistant, anchor: { [weak self] in self?.status.anchorRect },
             openLibrary: { [weak self] id in self?.showLibrary(select: id) },
             openSession: { [weak self] in self?.libraryWindow().showCurrentSession() },
             ask: { [weak self] ids in self?.ask(ids) },
@@ -282,10 +282,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         libraryWindow().show(select: id.map { [$0] } ?? [])
     }
 
-    /// The Ask AI buttons: the window opens on `ids` and waits for a question or a press on Summarize.
+    /// The Ask AI buttons: the window opens on `ids` and waits for a question or a press on Summarize. With no AI to
+    /// ask yet the buttons read "Set up AI" and the window opens on the chooser, which a held summary would skip (U-33).
     private func ask(_ ids: [String]) {
         guard !ids.isEmpty else { return }
-        askWindow.show(ids: ids, holdsSummary: true)
+        askWindow.show(ids: ids, holdsSummary: !assistant.needsProviderChoice)
     }
 
     private func summarize(_ ids: [String], fromLink: Bool = false) {
