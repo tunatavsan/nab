@@ -42,7 +42,10 @@ public enum ModelChoices {
         case .codexCLI:
             return []
         case .openRouter:
-            return claude.map { ModelChoice(id: "anthropic/" + $0.id, name: $0.name, note: $0.note) }
+            // The list's own ids, newest of each Claude family: OpenRouter's names are not built from Anthropic's.
+            let models = available.map { ModelInfo(id: $0) }
+            return ModelCatalog.families(in: models, kind: .openRouter).compactMap(\.newest).prefix(3)
+                .map { ModelChoice(id: $0.id, name: $0.name, note: "From OpenRouter") }
         case .openAI:
             let chat = available.filter(isOpenAIChatModel).sorted(by: >)
             return chat.prefix(3).map { ModelChoice(id: $0, name: $0, note: "From your account") }

@@ -208,6 +208,34 @@ public enum ModelCatalog {
         return ModelMenuModel(newest: newest, versions: versions, standard: standard, other: other, title: label)
     }
 
+    // MARK: Choosing by itself
+
+    /// The family Nab writes by itself, only on the Anthropic API and OpenRouter: opus when the list has it, else the
+    /// first seed family it has. Nil elsewhere and before a list arrives; the other providers wait for a choice.
+    public static func automaticFamily(kind: ProviderKind, models: [ModelInfo]) -> String? {
+        guard kind == .anthropic || kind == .openRouter, !models.isEmpty else { return nil }
+        let listed = Set(families(in: models, kind: kind).filter { $0.newest != nil }.map(\.name))
+        return listed.contains("opus") ? "opus" : seed.first(where: listed.contains)
+    }
+
+    public struct Replacement: Equatable, Sendable {
+        public let model: String
+        /// The chat line that says why; nil when nothing had been chosen.
+        public let note: String?
+    }
+
+    /// What replaces the stored value by itself: a family when nothing is stored, or when the stored family is not on
+    /// the account (with a note for the chat). Nil leaves the choice alone.
+    public static func replacement(stored: String, kind: ProviderKind, models: [ModelInfo]) -> Replacement? {
+        guard let family = automaticFamily(kind: kind, models: models) else { return nil }
+        let value = stored.trimmingCharacters(in: .whitespaces)
+        if value.isEmpty { return Replacement(model: family, note: nil) }
+        guard case .unknownFamily(let name) = resolve(value, kind: kind, models: models) else { return nil }
+        return Replacement(
+            model: family,
+            note: "\(title(ofFamily: name)) isn't available on this account. Using \(title(ofFamily: family)).")
+    }
+
     // MARK: Migration
 
     /// The fixed lists of 0.2.0 and before. Those builds had no family choice, so these ids meant "the current model

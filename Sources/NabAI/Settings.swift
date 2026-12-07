@@ -35,7 +35,9 @@ public enum ProviderKind: String, Codable, CaseIterable, Sendable, Identifiable 
         }
     }
 
-    public var defaultModel: String { self == .anthropic ? "claude-opus-5-5" : "" }
+    /// The model used until one is chosen. On the Anthropic API that is the opus family; 0.2.0 stored its newest id
+    /// there, which is why a missing entry and the old id both mean "the newest opus".
+    public var defaultModel: String { self == .anthropic ? "opus" : "" }
 
     /// Offered in the model menu when the provider cannot list its own models.
     public var suggestedModels: [String] {
@@ -239,23 +241,37 @@ public struct AISettings: Codable, Sendable, Equatable {
     }
 
     private static let defaultsKey = "ai.settings"
+    /// Set once the old fixed model ids have been turned into families (`ModelCatalog.migrate`).
+    static let migratedKey = "ai.modelFamilyMigrated"
 
     /// Whether the user ever saved a provider choice; false on a fresh install.
     public static var isSaved: Bool { UserDefaults.standard.data(forKey: defaultsKey) != nil }
 
-    public static func load() -> AISettings {
-        guard let data = UserDefaults.standard.data(forKey: defaultsKey) else { return AISettings() }
-        do {
-            return try JSONDecoder().decode(AISettings.self, from: data)
-        } catch {
-            NSLog("Nab: AI settings could not be read and were reset: \(error)")
-            return AISettings()
+    /// The saved settings. The first load after the update turns every provider's old fixed model id into its
+    /// family, once; a fresh install has nothing to turn and stays unsaved.
+    public static func load(from defaults: UserDefaults = .standard) -> AISettings {
+        var settings = AISettings()
+        if let data = defaults.data(forKey: defaultsKey) {
+            do {
+                settings = try JSONDecoder().decode(AISettings.self, from: data)
+            } catch {
+                NSLog("Nab: AI settings could not be read and were reset: \(error)")
+            }
         }
+        if !defaults.bool(forKey: migratedKey) {
+            let migrated = ModelCatalog.migrate(settings.models)
+            if migrated != settings.models {
+                settings.models = migrated
+                settings.save(to: defaults)
+            }
+            defaults.set(true, forKey: migratedKey)
+        }
+        return settings
     }
 
-    public func save() {
+    public func save(to defaults: UserDefaults = .standard) {
         do {
-            UserDefaults.standard.set(try JSONEncoder().encode(self), forKey: Self.defaultsKey)
+            defaults.set(try JSONEncoder().encode(self), forKey: Self.defaultsKey)
         } catch {
             NSLog("Nab: AI settings could not be saved: \(error)")
         }

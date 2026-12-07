@@ -25,6 +25,11 @@ final class Assistant {
     private(set) var waiting: [String: ChatMessage] = [:]
     /// Opens the settings page of the library window; set by the app delegate.
     @ObservationIgnored var openSettings: () -> Void = {}
+    /// The providers' model lists (`models.json` in the data folder): the menus read them and a family resolves
+    /// against them when an answer goes out.
+    let modelStore = ModelStore(
+        file: LibraryStore.defaultFolder.deletingLastPathComponent().appending(path: "models.json"),
+        fetch: Assistant.modelFetch())
 
     /// The app's assistant, for views that are placed without being handed one (the provider chooser).
     @ObservationIgnored static weak var main: Assistant?
@@ -74,6 +79,43 @@ final class Assistant {
         let value = Keychain.key(for: kind) ?? ""
         keyCache[kind] = value
         return value
+    }
+
+    /// Fetches the active provider's model list (only when older than a day with `ifStale`). When nothing is chosen
+    /// yet on the Anthropic API or OpenRouter, a family is written by itself (`ModelCatalog.replacement`); nowhere else.
+    func refreshModels(ifStale: Bool = false) async {
+        let asked = settings
+        let key = asked.kind.usesKey ? key(for: asked.kind) : nil
+        if ifStale {
+            await modelStore.refreshIfStale(asked, apiKey: key)
+        } else {
+            await modelStore.refresh(asked, apiKey: key)
+        }
+        guard settings.kind == asked.kind,
+            let replacement = ModelCatalog.replacement(
+                stored: settings.model, kind: asked.kind, models: modelStore.models(asked.kind)),
+            replacement.note == nil
+        else { return }
+        settings.model = replacement.model
+    }
+
+    /// Debug builds only: `NAB_MODELS_FIXTURE=<json>` answers the fetch of the providers it names (a map of
+    /// provider → `ModelInfo` list, dates in ISO 8601) without a key or the network; other providers fetch as usual.
+    private static func modelFetch() -> ModelStore.Fetch {
+        #if DEBUG
+            if let path = ProcessInfo.processInfo.environment["NAB_MODELS_FIXTURE"], !path.isEmpty {
+                let live = ModelStore.live()
+                return { settings, key in
+                    let decoder = JSONDecoder()
+                    decoder.dateDecodingStrategy = .iso8601
+                    let fixture = try decoder.decode(
+                        [String: [ModelInfo]].self, from: Data(contentsOf: URL(filePath: path)))
+                    if let models = fixture[settings.kind.rawValue] { return models }
+                    return try await live(settings, key)
+                }
+            }
+        #endif
+        return ModelStore.live()
     }
 
     func setKey(_ value: String, for kind: ProviderKind) throws {

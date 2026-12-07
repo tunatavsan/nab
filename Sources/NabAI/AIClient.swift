@@ -92,18 +92,80 @@ public struct AIClient: Sendable {
         return context + "\n\n<conversation_so_far>\n" + history + "\n</conversation_so_far>\n\nUser: " + last.text
     }
 
-    /// Models the server offers, for the picker in Settings.
+    /// Model ids the server offers, sorted.
     public func models() async throws -> [String] {
+        try await listModels().map(\.id).sorted()
+    }
+
+    /// How long a model list request may take before the fetch counts as failed.
+    static let listTimeout: TimeInterval = 8
+
+    /// The models the provider lists, in its order. Anthropic's list is paged and read to the end; Anthropic and
+    /// OpenRouter give names, dates and (Anthropic) output limits. The CLIs list nothing. Failures are
+    /// `ModelListError`s carrying the HTTP status when the server answered.
+    public func listModels() async throws -> [ModelInfo] {
         guard !settings.kind.isCLI else { return [] }
-        var request = URLRequest(url: try endpoint("/models"))
-        authorize(&request)
-        let (data, response) = try await session.data(for: request)
-        try Self.check(response, data)
-        struct List: Decodable {
-            struct Model: Decodable { let id: String }
-            let data: [Model]
+        var models: [ModelInfo] = []
+        var after: String?
+        repeat {
+            var url = try endpoint("/models")
+            if settings.kind == .anthropic {
+                url.append(queryItems: [URLQueryItem(name: "limit", value: "1000")])
+                if let after { url.append(queryItems: [URLQueryItem(name: "after_id", value: after)]) }
+            }
+            var request = URLRequest(url: url, timeoutInterval: Self.listTimeout)
+            authorize(&request)
+            let data: Data
+            do {
+                let (body, response) = try await session.data(for: request)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    throw ModelListError(status: http.statusCode, message: Self.message(http.statusCode, body))
+                }
+                data = body
+            } catch let error as ModelListError {
+                throw error
+            } catch {
+                throw ModelListError(status: nil, message: error.localizedDescription)
+            }
+            let page = try Self.modelPage(data)
+            models += page.models
+            after = page.hasMore ? page.lastID : nil
+        } while after != nil
+        return models
+    }
+
+    /// One page of a `/models` answer: `data` with `id` and, where the provider gives them, `display_name` or
+    /// `name`, `created_at` (ISO 8601) or `created` (Unix seconds) and `max_tokens`; Anthropic adds `has_more` and
+    /// `last_id`.
+    static func modelPage(_ data: Data) throws -> (models: [ModelInfo], hasMore: Bool, lastID: String?) {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let list = json["data"] as? [[String: Any]]
+        else { throw ModelListError(status: nil, message: "The server's model list could not be read.") }
+        let models = list.compactMap { item -> ModelInfo? in
+            guard let id = item["id"] as? String, !id.isEmpty else { return nil }
+            let created =
+                (item["created_at"] as? String).flatMap(Self.date)
+                ?? (item["created"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+            return ModelInfo(
+                id: id, name: (item["display_name"] as? String) ?? (item["name"] as? String), created: created,
+                maxOutput: (item["max_tokens"] as? NSNumber)?.intValue)
         }
-        return try JSONDecoder().decode(List.self, from: data).data.map(\.id).sorted()
+        return (models, json["has_more"] as? Bool ?? false, json["last_id"] as? String)
+    }
+
+    private static func date(_ text: String) -> Date? {
+        let plain = ISO8601DateFormatter()
+        if let date = plain.date(from: text) { return date }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: text)
+    }
+
+    /// The server's own words for a failed request, or the status alone.
+    private static func message(_ status: Int, _ body: Data) -> String {
+        let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        let text = ((json?["error"] as? [String: Any])?["message"] as? String) ?? (json?["error"] as? String)
+        return "HTTP \(status): \(text ?? HTTPURLResponse.localizedString(forStatusCode: status))"
     }
 
     // MARK: Anthropic
