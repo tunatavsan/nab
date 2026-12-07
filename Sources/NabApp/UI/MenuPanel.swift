@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import NabAI
 import NabCore
 import SwiftUI
 
@@ -15,6 +16,12 @@ final class StatusController {
         let summarize: ([String]) -> Void
         /// The Ask AI button: opens the question window on these entries and waits for a question.
         let ask: ([String]) -> Void
+        /// A row of the Answers cell: opens the question window on that chat and waits for a question.
+        let openChat: ([String]) -> Void
+        /// "All ›" in the Answers cell: the library, on its answers.
+        let openAnswers: () -> Void
+        /// "+N more" under the session's records: the library on the open session.
+        let openSession: () -> Void
         let openSettings: () -> Void
         let copyAll: () -> Void
         let newSession: () -> Void
@@ -24,16 +31,20 @@ final class StatusController {
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let center: CaptureCenter
+    private let assistant: Assistant
     private var panel: FloatingPanel!
     private var monitors: [Any] = []
     private let light = CAShapeLayer()
+    /// The unseen-answer dot (T3.1): a steady lime dot at the icon's lower right.
+    private let dot = CAShapeLayer()
     private var lastInFlight = 0
     private var iconWidth = Glyph.width
     private let actions: Actions
     private var appliedStyle = StatusController.iconStyle
 
-    init(center: CaptureCenter, actions: Actions) {
+    init(center: CaptureCenter, assistant: Assistant, actions: Actions) {
         self.center = center
+        self.assistant = assistant
         self.actions = actions
         item.button?.image = Self.makeIcon(count: 0, fetching: false)
         item.button?.setAccessibilityLabel("Nab")
@@ -44,17 +55,20 @@ final class StatusController {
             self, selector: #selector(defaultsChanged), name: UserDefaults.didChangeNotification, object: nil)
         installLight()
         panel = FloatingPanel(
-            size: NSSize(width: PanelMetrics.width, height: PanelMetrics.height(rows: 0, earlier: false)),
+            size: NSSize(width: PanelMetrics.width, height: PanelMetrics.height(rows: 0, answers: 0)),
             cornerRadius: Radius.ring
         ) {
             MenuPanelView(
-                center: center,
+                center: center, assistant: assistant,
                 actions: Actions(
                     nabFrontTab: { [weak self] in
                         self?.close()
                         actions.nabFrontTab()
                     },
-                    pasteLinks: { actions.pasteLinks() },
+                    pasteLinks: { [weak self] in
+                        self?.close()
+                        actions.pasteLinks()
+                    },
                     exportTray: { [weak self] in
                         self?.close()
                         actions.exportTray()
@@ -71,6 +85,18 @@ final class StatusController {
                         self?.close()
                         actions.ask(ids)
                     },
+                    openChat: { [weak self] ids in
+                        self?.close()
+                        actions.openChat(ids)
+                    },
+                    openAnswers: { [weak self] in
+                        self?.close()
+                        actions.openAnswers()
+                    },
+                    openSession: { [weak self] in
+                        self?.close()
+                        actions.openSession()
+                    },
                     openSettings: { [weak self] in
                         self?.close()
                         actions.openSettings()
@@ -86,20 +112,27 @@ final class StatusController {
         }
         observe { [weak self] in
             guard let self else { return }
-            self.panel.setHeight(
-                PanelMetrics.height(
-                    rows: self.center.tray.count,
-                    earlier: RackText.earlierTodayCount(self.center.entries) > 0))
+            let answers = self.assistant.panelAnswers(entries: self.center.entries).count
+            let height = PanelMetrics.height(rows: self.center.tray.count, answers: answers)
+            UIProbe.state("panel", " answers=\(answers) height=\(Int(height))")
+            self.panel.setHeight(height)
         }
         observe { [weak self] in
             guard let self else { return }
-            self.updateLight(inFlight: self.center.inFlight)
+            self.updateLight(inFlight: self.center.inFlight + self.assistant.streaming.count)
         }
         observe { [weak self] in
             guard let self else { return }
-            self.updateBadge(count: self.center.session.count, fetching: self.center.inFlight > 0)
+            self.updateBadge(count: self.center.session.count, fetching: self.isBusy)
+        }
+        observe { [weak self] in
+            guard let self else { return }
+            self.updateDot(shown: !self.assistant.unseen.isEmpty && !self.isBusy)
         }
     }
+
+    /// A capture is being read or an answer is being written: the icon's light breathes.
+    private var isBusy: Bool { center.inFlight > 0 || !assistant.streaming.isEmpty }
 
     /// The icon's rect on screen; toasts hang from it.
     var anchorRect: NSRect? {
@@ -162,12 +195,31 @@ final class StatusController {
         let style = Self.iconStyle
         guard style != appliedStyle else { return }
         appliedStyle = style
-        updateBadge(count: center.session.count, fetching: center.inFlight > 0)
-        light.fillColor = lightColor(fetching: center.inFlight > 0)
+        updateBadge(count: center.session.count, fetching: isBusy)
+        light.fillColor = lightColor(fetching: isBusy)
+        dot.fillColor = lightColor(fetching: true)
     }
 
     /// A panel on its way out counts as closed, so the next click or `nab://menu` opens it again.
     private var isShown: Bool { panel.isVisible && !panel.isClosing }
+
+    /// Opens the chat of the n-th (0-based) row of the Answers cell, as a click on it or ⌘1…⌘3 would.
+    @discardableResult
+    private func openAnswer(at index: Int) -> Bool {
+        let rows = assistant.panelAnswers(entries: center.entries)
+        guard rows.indices.contains(index) else { return false }
+        close()
+        actions.openChat(rows[index].entryIDs)
+        return true
+    }
+
+    #if DEBUG
+        /// The `panel:answer:<n>` hook (a click on row n) and `panel:key:<n>` (⌘n, only with the panel open).
+        func simulateAnswer(_ index: Int, key: Bool = false) {
+            if key, !isShown { return UIProbe.log("hook refused=panel:key:\(index + 1) reason=panel closed") }
+            if !openAnswer(at: index) { UIProbe.log("hook refused=panel:answer:\(index) reason=no such row") }
+        }
+    #endif
 
     /// Opens the panel if it is closed (`nab://menu`).
     func show() {
@@ -190,6 +242,15 @@ final class StatusController {
                 // Only the panel's own Esc; in the library or the floating window it belongs to them.
                 if event.keyCode == UInt16(kVK_Escape), event.window === self?.panel {
                     self?.close()
+                    return nil
+                }
+                // ⌘1…⌘3 open the Answers rows (T3.2).
+                if event.window === self?.panel,
+                    event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                    let digit = event.charactersIgnoringModifiers.flatMap({ Int($0) }),
+                    (1...PanelLayout.maxAnswerRows).contains(digit),
+                    self?.openAnswer(at: digit - 1) == true
+                {
                     return nil
                 }
                 return event
@@ -289,7 +350,13 @@ final class StatusController {
         iconWidth = image.size.width
         item.length = count > 0 ? NSStatusItem.variableLength : NSStatusItem.squareLength
         button.image = image
-        button.setAccessibilityLabel(count > 0 ? "Nab, \(count) in session" : "Nab")
+        var label = count > 0 ? "Nab, \(count) in session" : "Nab"
+        if !assistant.streaming.isEmpty {
+            label += ", writing an answer"
+        } else if !assistant.unseen.isEmpty {
+            label += ", answer ready"
+        }
+        button.setAccessibilityLabel(label)
         // The button resizes on the next layout pass; the light follows the image, which stays centred.
         DispatchQueue.main.async { [weak self] in self?.placeLight() }
     }
@@ -302,6 +369,8 @@ final class StatusController {
         light.opacity = 0
         placeLight()
         button.layer?.addSublayer(light)
+        dot.opacity = 0
+        button.layer?.addSublayer(dot)
     }
 
     /// The image sits centred in the button; the layer shares the button's axes, which may point down.
@@ -314,6 +383,22 @@ final class StatusController {
             x: b.midX - iconWidth / 2, y: b.midY - Glyph.height / 2, width: Glyph.width, height: Glyph.height)
         light.path = Glyph.quote(side: 0, flipped: button.isFlipped)
         light.fillColor = lightColor(fetching: true)
+        let size = PanelMetrics.dotSize
+        let left = b.midX - iconWidth / 2
+        dot.frame = CGRect(
+            x: left + Glyph.width - size + 1,
+            y: button.isFlipped ? b.midY + Glyph.height / 2 - size : b.midY - Glyph.height / 2,
+            width: size, height: size)
+        dot.path = CGPath(ellipseIn: CGRect(origin: .zero, size: dot.frame.size), transform: nil)
+        dot.fillColor = lightColor(fetching: true)
+        CATransaction.commit()
+    }
+
+    /// The dot shows while an answer waits unseen; a writing answer's breathing light takes precedence over it.
+    private func updateDot(shown: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dot.opacity = shown ? 1 : 0
         CATransaction.commit()
     }
 
@@ -367,30 +452,83 @@ final class StatusController {
     }
 }
 
+// MARK: Answers
+
+/// One chat of the Answers cell.
+struct PanelAnswer: Identifiable, Equatable {
+    let id: String
+    let entryIDs: [String]
+    let title: String
+    let subtitle: String
+    let phase: PanelLayout.AnswerPhase
+}
+
+extension Assistant {
+    /// The chats the panel's Answers cell lists: those being written, then those not yet seen, then the newest.
+    func panelAnswers(entries: [Entry], now: Date = .now) -> [PanelAnswer] {
+        let previews = Dictionary(
+            self.previews(entries: entries).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let chats = PanelLayout.answerChats(
+            writing: writing, unseen: unseenChats, recent: conversations.map(\.id))
+        return chats.compactMap { chat in
+            guard let preview = previews[chat] else { return nil }
+            let phase: PanelLayout.AnswerPhase
+            if streaming.contains(chat) {
+                phase = .writing
+            } else if unseen.contains(chat) {
+                phase = conversation(preview.entryIDs)?.messages.last?.failed == true ? .failed : .unseen
+            } else {
+                phase = .read
+            }
+            let scope = RackText.count(Tally(preview.entryIDs.compactMap { byID[$0] }))
+            return PanelAnswer(
+                id: chat, entryIDs: preview.entryIDs, title: preview.title,
+                subtitle: PanelLayout.subtitle(
+                    phase: phase, scope: scope, model: preview.model.map(ModelNames.display),
+                    date: preview.updatedAt, now: now),
+                phase: phase)
+        }
+    }
+}
+
 // MARK: Panel
 
 private struct MenuPanelView: View {
     let center: CaptureCenter
+    let assistant: Assistant
     let actions: StatusController.Actions
 
     var body: some View {
         let tray = center.tray
-        let earlier = RackText.earlierTodayCount(center.entries)
+        let answers = assistant.panelAnswers(entries: center.entries)
         VStack(spacing: PanelMetrics.gap) {
-            SessionCell(center: center, tray: tray, actions: actions)
-                .frame(height: PanelMetrics.sessionHeight(rows: tray.count))
-                .background(Palette.raised, in: .rect(cornerRadius: Radius.cell, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.cell, style: .continuous).strokeBorder(Palette.line))
+            if !answers.isEmpty {
+                cell(
+                    AnswersCell(answers: answers, actions: actions),
+                    height: PanelMetrics.answersHeight(rows: answers.count))
+            }
+            cell(
+                SessionCell(center: center, assistant: assistant, tray: tray, actions: actions),
+                height: PanelMetrics.sessionHeight(rows: tray.count))
             actionButtons(tray)
                 .frame(height: PanelMetrics.actionsHeight)
-            menu(earlier: earlier)
-                .frame(height: PanelMetrics.menuHeight(earlier: earlier > 0))
+            menu(sessionEmpty: tray.isEmpty)
+                .frame(height: PanelMetrics.menuHeight(sessionEmpty: tray.isEmpty))
         }
         .padding(PanelMetrics.ring)
         .frame(width: PanelMetrics.width)
         .ring()
         .frame(maxHeight: .infinity, alignment: .top)
         .animation(Motion.settle, value: tray.count)
+        .animation(Motion.settle, value: answers.count)
+    }
+
+    private func cell(_ content: some View, height: CGFloat) -> some View {
+        content
+            .frame(height: height)
+            .background(Palette.raised, in: .rect(cornerRadius: Radius.cell, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.cell, style: .continuous).strokeBorder(Palette.line))
     }
 
     private func actionButtons(_ tray: [Entry]) -> some View {
@@ -400,30 +538,36 @@ private struct MenuPanelView: View {
             shortcuts.isActive(action) ? shortcuts.combo(for: action) : nil
         }
         return HStack(spacing: PanelMetrics.gap) {
-            ActionTile(label: "Copy all", combo: key(.copySession), enabled: ready, action: actions.copyAll)
-            ActionTile(
-                label: "Ask AI", combo: key(.summarize), primary: true, enabled: ready
-            ) {
-                actions.ask(center.sessionSummaryIDs())
+            if tray.isEmpty {
+                // Nothing in the session: the two ways to start one take the place of the session's actions.
+                ActionTile(label: "Nab the tab in front", combo: key(.nab), primary: true, action: actions.nabFrontTab)
+                ActionTile(label: "Paste links", action: actions.pasteLinks)
+            } else {
+                ActionTile(label: "Copy all", combo: key(.copySession), enabled: ready, action: actions.copyAll)
+                if assistant.needsProviderChoice {
+                    // No AI to ask yet: the same button opens the chooser.
+                    ActionTile(label: "Set up AI", combo: key(.summarize), primary: true, enabled: ready) {
+                        actions.summarize(center.sessionSummaryIDs())
+                    }
+                } else {
+                    ActionTile(label: "Ask AI", combo: key(.summarize), primary: true, enabled: ready) {
+                        actions.ask(center.sessionSummaryIDs())
+                    }
+                }
+                ActionTile(label: "End session", combo: key(.newSession), action: actions.newSession)
             }
-            ActionTile(
-                label: "New session", combo: key(.newSession), enabled: !tray.isEmpty, action: actions.newSession)
         }
     }
 
-    private func menu(earlier: Int) -> some View {
+    private func menu(sessionEmpty: Bool) -> some View {
         VStack(spacing: 0) {
-            MenuRow(
-                label: "Nab the tab in front",
-                trailing: ShortcutStore.shared.isActive(.nab) ? nil : "no shortcut",
-                combo: ShortcutStore.shared.isActive(.nab) ? ShortcutStore.shared.combo(for: .nab) : nil,
-                action: actions.nabFrontTab)
-            MenuRow(label: "Paste links", action: actions.pasteLinks)
-            MenuRow(label: "Export session…", enabled: !center.trayCaptures.isEmpty, action: actions.exportTray)
-            if earlier > 0 {
+            if !sessionEmpty {
                 MenuRow(
-                    label: RackText.earlierToday(Tally(RackText.earlierTodayEntries(center.entries))), trailing: "›"
-                ) { actions.openLibrary(nil) }
+                    label: "Nab the tab in front",
+                    trailing: ShortcutStore.shared.isActive(.nab) ? nil : "no shortcut",
+                    combo: ShortcutStore.shared.isActive(.nab) ? ShortcutStore.shared.combo(for: .nab) : nil,
+                    action: actions.nabFrontTab)
+                MenuRow(label: "Paste links", action: actions.pasteLinks)
             }
             Rectangle().fill(Palette.line).frame(height: 1).padding(.horizontal, Space.s).padding(.vertical, 4)
             MenuRow(label: "Open Library") { actions.openLibrary(nil) }
@@ -433,8 +577,91 @@ private struct MenuPanelView: View {
     }
 }
 
+/// The cell above the session: the newest chats, those being written or not yet seen first.
+private struct AnswersCell: View {
+    let answers: [PanelAnswer]
+    let actions: StatusController.Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PanelMetrics.headerGap) {
+            HStack(spacing: Space.s) {
+                Text("Answers").font(Typeface.rowTitle).foregroundStyle(Palette.ink)
+                Spacer(minLength: Space.s)
+                Button(action: actions.openAnswers) {
+                    Text("All ›").font(Typeface.meta).foregroundStyle(Palette.inkSecondary)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("All answers")
+            }
+            .padding(.horizontal, 2)
+            .frame(height: PanelMetrics.headerHeight)
+            VStack(spacing: 0) {
+                ForEach(Array(answers.enumerated()), id: \.element.id) { index, answer in
+                    AnswerRow(answer: answer, number: index + 1) { actions.openChat(answer.entryIDs) }
+                }
+            }
+        }
+        .padding(PanelMetrics.cellPadding)
+        .animation(Motion.settle, value: answers.map(\.id))
+    }
+}
+
+private struct AnswerRow: View {
+    let answer: PanelAnswer
+    /// 1-based position; ⌘ and this number open the row while the panel is open.
+    let number: Int
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                marker.frame(width: PanelMetrics.markerWidth)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(answer.title)
+                        .font(Typeface.button)
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    Text(answer.subtitle)
+                        .font(Typeface.meta)
+                        .foregroundStyle(answer.phase == .failed ? Palette.error : Palette.inkTertiary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 3) {
+                    KeyCap("⌘")
+                    KeyCap("\(number)")
+                }
+                .opacity(PanelMetrics.hintOpacity)
+            }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 4)
+            .frame(height: PanelMetrics.rowHeight)
+            .background(hovering ? Palette.hover : .clear, in: .rect(cornerRadius: Radius.row, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressableStyle(scale: 0.98))
+        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
+        .help(answer.title)
+        .accessibilityLabel("\(answer.title), \(answer.subtitle)")
+        .accessibilityHint("Opens the chat")
+    }
+
+    @ViewBuilder private var marker: some View {
+        switch answer.phase {
+        case .writing: LimeSpinner(size: 10)
+        case .unseen: Circle().fill(Palette.accent).frame(width: PanelMetrics.dotSize, height: PanelMetrics.dotSize)
+        case .failed: Image(systemName: "exclamationmark").font(Typeface.iconMicro).foregroundStyle(Palette.error)
+        case .read:
+            Image(systemName: "text.bubble").font(Typeface.iconMicro).foregroundStyle(Palette.inkTertiary)
+        }
+    }
+}
+
 private struct SessionCell: View {
     let center: CaptureCenter
+    let assistant: Assistant
     let tray: [Entry]
     let actions: StatusController.Actions
 
@@ -446,23 +673,35 @@ private struct SessionCell: View {
                 if tray.isEmpty {
                     empty
                 } else {
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            ForEach(tray) { entry in
-                                TrayRow(
-                                    entry: entry, onClipboard: entry.id == clipboardID, center: center, actions: actions
-                                ) {
-                                    actions.openLibrary(entry.id)
-                                }
-                                .transition(.rise)
+                    VStack(spacing: 0) {
+                        ForEach(tray.prefix(PanelLayout.visibleTrayRows)) { entry in
+                            TrayRow(
+                                entry: entry, onClipboard: entry.id == clipboardID, center: center,
+                                hasChat: assistant.conversation([entry.id])?.messages.isEmpty == false,
+                                actions: actions
+                            ) {
+                                actions.openLibrary(entry.id)
                             }
+                            .transition(.rise)
+                        }
+                        let hidden = PanelLayout.hiddenTrayRows(tray.count)
+                        if hidden > 0 {
+                            Button(action: actions.openSession) {
+                                Text("+\(hidden) more")
+                                    .font(Typeface.meta)
+                                    .foregroundStyle(Palette.inkSecondary)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 2)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .frame(height: PanelMetrics.moreHeight)
+                            .accessibilityLabel("\(hidden) more in this session")
                         }
                     }
-                    .scrollIndicators(.never)
-                    .scrollDisabled(tray.count <= PanelMetrics.visibleRows)
                 }
             }
-            .frame(height: PanelMetrics.listHeight(rows: tray.count))
+            .frame(height: PanelMetrics.listHeight(rows: tray.count), alignment: .top)
         }
         .padding(PanelMetrics.cellPadding)
         .frameProbe("tray.insert", Double(tray.count))
@@ -474,9 +713,17 @@ private struct SessionCell: View {
         tray.first { center.copiedIDs.contains($0.id) && $0.canShowClipboardMark }?.id
     }
 
+    /// Work is going on: a capture is being read or an answer is being written.
+    private var working: Bool { center.inFlight > 0 || !assistant.streaming.isEmpty }
+
     private var header: some View {
         HStack(spacing: Space.s) {
-            LiveDot()
+            // Filled while work goes on, a ring otherwise (U-6).
+            Circle()
+                .fill(working ? Palette.accent : .clear)
+                .overlay(Circle().strokeBorder(working ? .clear : Palette.accentInk, lineWidth: 1.5))
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
             Text("This session").font(Typeface.rowTitle).foregroundStyle(Palette.ink)
             if !tray.isEmpty {
                 Text(RackText.count(Tally(tray)))
@@ -490,9 +737,25 @@ private struct SessionCell: View {
                     .font(Typeface.meta)
                     .foregroundStyle(Palette.inkTertiary)
             }
+            if !tray.isEmpty { more }
         }
         .padding(.horizontal, 2)
-        .accessibilityElement(children: .combine)
+    }
+
+    /// The ⋯ menu of the session (T3.2).
+    private var more: some View {
+        Menu {
+            Button("Export session…", action: actions.exportTray).disabled(center.trayCaptures.isEmpty)
+            Button("End session", action: actions.newSession)
+        } label: {
+            Image(systemName: "ellipsis").font(Typeface.iconSmall).foregroundStyle(Palette.inkSecondary)
+                .frame(width: 22, height: PanelMetrics.headerHeight)
+                .contentShape(.rect)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Session actions")
     }
 
     private var empty: some View {
@@ -517,6 +780,7 @@ private struct TrayRow: View {
     let entry: Entry
     let onClipboard: Bool
     let center: CaptureCenter
+    let hasChat: Bool
     let actions: StatusController.Actions
     let action: () -> Void
     @State private var hovering = false
@@ -530,6 +794,7 @@ private struct TrayRow: View {
                         .font(Typeface.button)
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
+                        .help(entry.title)
                     status.contentTransition(.opacity)
                 }
                 Spacer(minLength: 0)
@@ -558,7 +823,7 @@ private struct TrayRow: View {
             }
             Button("Copy Link") { Pasteboard.copy(entry.url.absoluteString) }
             if entry.capture != nil {
-                Button("Summarize") { actions.summarize([entry.id]) }
+                Button(hasChat ? "Open chat" : "Summarize") { actions.summarize([entry.id]) }
                 Button("Copy") { center.copy([entry]) }
             }
             Divider()

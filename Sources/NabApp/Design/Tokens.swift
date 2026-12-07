@@ -1,4 +1,5 @@
 import AppKit
+import NabCore
 import SwiftUI
 
 // Nab's visual language: Liquid Glass wherever Nab draws a surface. The menu bar panel, the rack and the Ask
@@ -183,7 +184,9 @@ enum PanelMetrics {
     static let headerGap: CGFloat = 8
     /// A video row: the 32 pt thumbnail plus 4 pt above and below.
     static let rowHeight: CGFloat = 40
-    static let visibleRows = 4
+    static let visibleRows = PanelLayout.visibleTrayRows
+    /// The "+N more" line under four records.
+    static let moreHeight: CGFloat = 28
     static let emptyHeight: CGFloat = 36
     static let actionsHeight: CGFloat = 50
     static let menuRowHeight: CGFloat = 30
@@ -192,22 +195,30 @@ enum PanelMetrics {
     /// A divider with its margins.
     static let ruleHeight: CGFloat = 9
     static let buttonHeight: CGFloat = 40
+    /// The unseen-answer dot on the menu bar icon, and the marker at the start of an answer row.
+    static let dotSize: CGFloat = 6
+    static let markerWidth: CGFloat = 14
+    /// The ⌘1…⌘3 caps at the end of an answer row are quiet until needed.
+    static let hintOpacity: Double = 0.55
 
-    static func listHeight(rows: Int) -> CGFloat {
-        rows == 0 ? emptyHeight : CGFloat(min(rows, visibleRows)) * rowHeight
+    static let geometry = PanelGeometry(
+        ring: ring, gap: gap, cellPadding: cellPadding, headerHeight: headerHeight, headerGap: headerGap,
+        rowHeight: rowHeight, moreHeight: moreHeight, emptyHeight: emptyHeight, actionsHeight: actionsHeight,
+        menuRowHeight: menuRowHeight, menuPadding: menuPadding, ruleHeight: ruleHeight)
+
+    static func listHeight(rows: Int) -> CGFloat { PanelLayout.listHeight(rows: rows, in: geometry) }
+
+    static func sessionHeight(rows: Int) -> CGFloat { PanelLayout.sessionHeight(rows: rows, in: geometry) }
+
+    /// The Answers cell: nothing without chats, otherwise header and up to three rows.
+    static func answersHeight(rows: Int) -> CGFloat { PanelLayout.answersHeight(rows: rows, in: geometry) }
+
+    static func menuHeight(sessionEmpty: Bool) -> CGFloat {
+        PanelLayout.menuHeight(sessionEmpty: sessionEmpty, in: geometry)
     }
 
-    static func sessionHeight(rows: Int) -> CGFloat {
-        cellPadding * 2 + headerHeight + headerGap + listHeight(rows: rows)
-    }
-
-    /// Menu rows: front tab, paste, export, the optional "earlier today", then the divider and two more.
-    static func menuHeight(earlier: Bool) -> CGFloat {
-        menuPadding * 2 + CGFloat(earlier ? 6 : 5) * menuRowHeight + ruleHeight
-    }
-
-    static func height(rows: Int, earlier: Bool) -> CGFloat {
-        ring * 2 + sessionHeight(rows: rows) + gap + actionsHeight + gap + menuHeight(earlier: earlier)
+    static func height(rows: Int, answers: Int) -> CGFloat {
+        PanelLayout.height(trayRows: rows, answerRows: answers, in: geometry)
     }
 }
 
