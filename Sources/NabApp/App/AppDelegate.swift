@@ -206,6 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case ("ask", let event): askWindow.simulate(event)
             case ("lib", let event): libraryWindow().simulate(event)
             case ("panel", "open"): status.show()
+            case ("panel", let event) where ["down", "up", "return"].contains(event):
+                status.simulateRowKey(event)
             case ("panel", let event) where event.hasPrefix("answer:"):
                 status.simulateAnswer(Int(event.dropFirst("answer:".count)) ?? 0)
             case ("panel", let event) where event.hasPrefix("key:"):

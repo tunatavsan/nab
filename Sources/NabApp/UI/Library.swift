@@ -166,6 +166,9 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
                     UIProbe.log("hook unknown=lib:\(name)")
                 }
             case "answer": model.answerRequest += 1
+            case "timeline":
+                // `timeline:<0…1>`: a click that far along the open record's timeline.
+                NotificationCenter.default.post(name: RecordBody.timelineProbe, object: Double(argument))
             case "select": model.simulateSelect(argument)
             case "multi": model.simulateMulti(argument.split(separator: ",").map(String.init))
             case "move":

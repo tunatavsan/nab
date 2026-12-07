@@ -239,6 +239,13 @@ final class StatusController {
     }
 
     #if DEBUG
+        /// `panel:down`, `panel:up`, `panel:return`: the arrow keys and ↩ over the open panel's rows.
+        func simulateRowKey(_ name: String) {
+            guard isShown else { return UIProbe.log("hook refused=panel:\(name) reason=panel closed") }
+            let key = name == "down" ? kVK_DownArrow : name == "up" ? kVK_UpArrow : kVK_Return
+            if !handleRowKey(key) { UIProbe.log("hook refused=panel:\(name) reason=no row") }
+        }
+
         /// The `panel:answer:<n>` hook (a click on row n) and `panel:key:<n>` (⌘n, only with the panel open).
         func simulateAnswer(_ index: Int, key: Bool = false) {
             if key, !isShown { return UIProbe.log("hook refused=panel:key:\(index + 1) reason=panel closed") }

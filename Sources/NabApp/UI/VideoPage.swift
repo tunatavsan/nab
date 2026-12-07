@@ -28,6 +28,10 @@ struct RecordBody: View {
     @State private var hoveredChapter: Int?
     @State private var timelineWidth: CGFloat = 0
 
+    #if DEBUG
+        static let timelineProbe = Notification.Name("nab.timeline.probe")
+    #endif
+
     private var capture: Capture? { entry.capture }
     private var paragraphs: [Paragraph] { capture.map { TranscriptCache.paragraphs(of: $0, id: entry.id) } ?? [] }
     private var chapters: [Chapter] { capture?.chapters ?? [] }
@@ -78,6 +82,11 @@ struct RecordBody: View {
             }
         }
         .onChange(of: model.findRequest) { finding = true }
+        #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: Self.timelineProbe)) {
+                if let fraction = $0.object as? Double { jump(toX: fraction * timelineWidth) }
+            }
+        #endif
         .background {
             Button("Find in transcript") { finding = true }
                 .keyboardShortcut("f", modifiers: .command)
