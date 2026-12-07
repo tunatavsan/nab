@@ -128,6 +128,21 @@ public final class ModelStore {
         await task.value
     }
 
+    /// What a request reads from and writes to this store for `settings.kind`. Its `refresh` throws the fetch's
+    /// own error, so a request that needed the list fails with the network's words.
+    public func source(for settings: AISettings, apiKey: String?) -> ModelSource {
+        let kind = settings.kind
+        return ModelSource(
+            models: { await self.models(kind) },
+            refresh: {
+                await self.refresh(settings, apiKey: apiKey)
+                if case .failed(let error) = await self.state(kind) { throw error }
+                return await self.models(kind)
+            },
+            noFallbacks: { await self.noFallbacks(kind) },
+            rememberNoFallbacks: { await self.recordNoFallbacks(kind: kind, id: $0) })
+    }
+
     /// Fetches when the list is missing or more than a day old.
     public func refreshIfStale(_ settings: AISettings, apiKey: String?) async {
         if isStale(settings.kind) { await refresh(settings, apiKey: apiKey) }

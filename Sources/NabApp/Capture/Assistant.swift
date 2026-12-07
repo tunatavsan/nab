@@ -68,7 +68,16 @@ final class Assistant {
     // MARK: Provider
 
     var client: AIClient {
-        AIClient(settings: settings, apiKey: settings.kind.usesKey ? key(for: settings.kind) : nil)
+        let key = settings.kind.usesKey ? key(for: settings.kind) : nil
+        return AIClient(settings: settings, apiKey: key, models: modelStore.source(for: settings, apiKey: key))
+    }
+
+    /// An answer is coming from `model`: the answer's label says so, and a family choice remembers it for the menus.
+    private func answering(_ model: String, conversation id: String, answer: UUID, asked: AISettings) {
+        update(id, answer) { $0.model = model }
+        if case .family(let family) = ModelCatalog.selection(stored: asked.model, kind: asked.kind) {
+            modelStore.recordAnswer(kind: asked.kind, family: family, id: model)
+        }
     }
 
     /// Read once from the keychain, then from memory, so views can check it on every render.
@@ -256,9 +265,19 @@ final class Assistant {
         }
 
         var conversation = byID[id] ?? Conversation(entryIDs: entryIDs)
+        // A family the account does not have is swapped for one it has, and the chat says so in one line (S-5).
+        if let replacement = ModelCatalog.replacement(
+            stored: settings.model, kind: settings.kind, models: modelStore.models(settings.kind)),
+            let note = replacement.note
+        {
+            settings.model = replacement.model
+            conversation.messages.append(ChatMessage(role: .assistant, text: note, failed: true))
+        }
+        let sending = self.client
+        let asked = settings
         conversation.messages.append(question)
         let turns = conversation.sendable
-        let answer = ChatMessage(role: .assistant, text: "", model: client.modelLabel)
+        let answer = ChatMessage(role: .assistant, text: "", model: sending.modelLabel)
         conversation.messages.append(answer)
         byID[id] = conversation
         reindex()
@@ -274,12 +293,17 @@ final class Assistant {
             var failure: String?
             var lastShown = ContinuousClock.now
             do {
-                for try await chunk in client.reply(context: context, turns: turns) {
-                    text += chunk
-                    // Redraw at most ~30 times a second; Markdown re-layout per token is wasted work.
-                    if ContinuousClock.now - lastShown > .milliseconds(33) {
-                        lastShown = .now
-                        self?.update(id, answer.id) { $0.text = text }
+                for try await event in sending.reply(context: context, turns: turns) {
+                    switch event {
+                    case .model(let model):
+                        self?.answering(model, conversation: id, answer: answer.id, asked: asked)
+                    case .text(let chunk):
+                        text += chunk
+                        // Redraw at most ~30 times a second; Markdown re-layout per token is wasted work.
+                        if ContinuousClock.now - lastShown > .milliseconds(33) {
+                            lastShown = .now
+                            self?.update(id, answer.id) { $0.text = text }
+                        }
                     }
                 }
             } catch {

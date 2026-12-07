@@ -6,11 +6,13 @@ import Testing
 @Suite("Model choices and provider status")
 struct ModelChoiceTests {
     @Test func claudeOffersOpusSonnetHaikuWithNotes() {
+        // Families, so the choice follows each new model without an update.
         let choices = ModelChoices.featured(for: .anthropic, available: [])
-        #expect(choices.map(\.id) == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
-        #expect(choices.map(\.name) == ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"])
+        #expect(choices.map(\.id) == ["opus", "sonnet", "haiku"])
+        #expect(choices.map(\.name) == ["Opus", "Sonnet", "Haiku"])
         #expect(choices.map(\.note) == ["Most capable, slower", "Balanced", "Fastest"])
         #expect(ModelChoices.displayName(for: "claude-sonnet-5-5") == "Sonnet 5.5")
+        #expect(ModelChoices.displayName(for: "sonnet") == "Sonnet")
         #expect(ModelChoices.displayName(for: "mystery") == "mystery")
     }
 
@@ -35,7 +37,9 @@ struct ModelChoiceTests {
 
     @Test func selectionFallsToOtherForAnUnlistedModel() {
         let choices = ModelChoices.choices(for: .claudeCLI, available: [])
-        #expect(ModelChoices.selection(model: "claude-sonnet-5-5", among: choices) == .choice("claude-sonnet-5-5"))
+        #expect(ModelChoices.selection(model: "sonnet", among: choices) == .choice("sonnet"))
+        // A full id is a pin, shown in "Other…".
+        #expect(ModelChoices.selection(model: "claude-sonnet-5-5", among: choices) == .other("claude-sonnet-5-5"))
         #expect(ModelChoices.selection(model: "", among: choices) == .choice(""))
         #expect(ModelChoices.selection(model: " my-model ", among: choices) == .other("my-model"))
     }
@@ -44,6 +48,7 @@ struct ModelChoiceTests {
         #expect(ModelChoices.initialModel(for: .ollama, current: "", available: ["qwen"]) == "qwen")
         #expect(ModelChoices.initialModel(for: .ollama, current: "llama", available: ["qwen"]) == nil)
         #expect(ModelChoices.initialModel(for: .claudeCLI, current: "", available: []) == nil)
+        #expect(ModelChoices.initialModel(for: .anthropic, current: "", available: []) == "opus")
     }
 
     @Test func statusLabels() {

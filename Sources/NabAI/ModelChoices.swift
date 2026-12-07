@@ -16,12 +16,10 @@ public struct ModelChoice: Equatable, Sendable, Identifiable {
 
 /// Which models the settings page puts in front of the user, per provider. Pure data and functions.
 public enum ModelChoices {
-    public static let opus = ModelChoice(
-        id: "claude-opus-5-5", name: ModelNames.display("claude-opus-5-5"), note: "Most capable, slower")
-    public static let sonnet = ModelChoice(
-        id: "claude-sonnet-5-5", name: ModelNames.display("claude-sonnet-5-5"), note: "Balanced")
-    public static let haiku = ModelChoice(
-        id: "claude-haiku-5-5", name: ModelNames.display("claude-haiku-5-5"), note: "Fastest")
+    /// Families, not versions: each is the family's newest model when the answer goes out.
+    public static let opus = ModelChoice(id: "opus", name: "Opus", note: "Most capable, slower")
+    public static let sonnet = ModelChoice(id: "sonnet", name: "Sonnet", note: "Balanced")
+    public static let haiku = ModelChoice(id: "haiku", name: "Haiku", note: "Fastest")
     public static let claude = [opus, sonnet, haiku]
 
     /// The CLI chooses; nothing is passed with `--model`.

@@ -47,11 +47,15 @@ struct CommandTests {
         var settings = AISettings()
         settings.kind = .claudeCLI
         let sonnet = try #require(
-            ModelChoices.featured(for: .claudeCLI, available: []).first { $0.name == "Sonnet 5.5" })
+            ModelChoices.featured(for: .claudeCLI, available: []).first { $0.name == "Sonnet" })
         settings.model = sonnet.id
-        #expect(settings.models[.claudeCLI] == "claude-sonnet-5-5")
+        #expect(settings.models[.claudeCLI] == "sonnet")
         let stored = try JSONDecoder().decode(AISettings.self, from: JSONEncoder().encode(settings))
-        #expect(stored.kind == .claudeCLI && stored.model == "claude-sonnet-5-5")
+        #expect(stored.kind == .claudeCLI && stored.model == "sonnet")
+        #expect(!settings.commandIgnoresModel)
+        var custom = settings
+        custom.command = "my-llm --prompt -"
+        #expect(custom.commandIgnoresModel)
 
         // A stand-in `claude` answers with the value that follows a separate `--model` argument, if any.
         settings.command =
@@ -59,7 +63,8 @@ struct CommandTests {
             + #"printf '{"type":"result","is_error":false,"result":"%s"}\n' "$m"; }; "# + settings.command
         let client = AIClient(settings: settings, apiKey: nil)
         let answer = try await collect(client.reply(context: "ctx", turns: [ChatMessage(role: .user, text: "q")]))
-        #expect(answer == "claude-sonnet-5-5")
+        // Claude Code takes the family as an alias and resolves it itself.
+        #expect(answer == "sonnet")
     }
 
     @Test func commandThatIgnoresItsInputDoesNotKillTheApp() async throws {

@@ -2,19 +2,50 @@ import Foundation
 import NabCore
 import Synchronization
 
-/// Sends one prompt to the configured provider and streams the answer back as text chunks.
+/// One piece of an answer: text, or the id of the model that is answering (as the provider reports it).
+public enum ReplyEvent: Sendable, Equatable {
+    case text(String)
+    case model(String)
+}
+
+/// What a request needs from the provider's model list: the list it has, a way to fetch it anew, and the ids that
+/// refused server-side fallbacks. `ModelStore.source(for:apiKey:)` gives the live one; without one, a family can
+/// not be resolved and the stored value is sent as it is.
+public struct ModelSource: Sendable {
+    public var models: @Sendable () async -> [ModelInfo]
+    public var refresh: @Sendable () async throws -> [ModelInfo]
+    public var noFallbacks: @Sendable () async -> Set<String>
+    public var rememberNoFallbacks: @Sendable (String) async -> Void
+
+    public init(
+        models: @escaping @Sendable () async -> [ModelInfo],
+        refresh: @escaping @Sendable () async throws -> [ModelInfo],
+        noFallbacks: @escaping @Sendable () async -> Set<String> = { [] },
+        rememberNoFallbacks: @escaping @Sendable (String) async -> Void = { _ in }
+    ) {
+        self.models = models
+        self.refresh = refresh
+        self.noFallbacks = noFallbacks
+        self.rememberNoFallbacks = rememberNoFallbacks
+    }
+}
+
+/// Sends one prompt to the configured provider and streams the answer back.
 public struct AIClient: Sendable {
     public let settings: AISettings
     public let apiKey: String?
     private let session: URLSession
+    private let source: ModelSource?
 
-    public init(settings: AISettings, apiKey: String?, session: URLSession = .shared) {
+    public init(settings: AISettings, apiKey: String?, session: URLSession = .shared, models: ModelSource? = nil) {
         self.settings = settings
         self.apiKey = apiKey
         self.session = session
+        source = models
     }
 
-    /// The model name stored with each answer.
+    /// The model name stored with an answer before the provider says which model answers: the stored value (a
+    /// family reads as its name), or the provider when nothing is chosen.
     public var modelLabel: String {
         let model = settings.model.trimmingCharacters(in: .whitespaces)
         return model.isEmpty ? settings.kind.title : model
@@ -34,7 +65,11 @@ public struct AIClient: Sendable {
 
     /// Streams the next assistant turn. `context` (the video pack) opens the first user message;
     /// `turns` alternate user and assistant and end with the user's new message.
-    public func reply(context: String, turns: [ChatMessage]) -> AsyncThrowingStream<String, Error> {
+    ///
+    /// On the Anthropic API and OpenRouter a family is resolved to its newest id when the request goes out (the
+    /// list is fetched first when there is none). When the provider says the model does not exist, the list is
+    /// fetched again and a family is resolved and sent once more; a pinned id that is gone ends in one line.
+    public func reply(context: String, turns: [ChatMessage]) -> AsyncThrowingStream<ReplyEvent, Error> {
         let system = settings.resolvedSystemPrompt
         return AsyncThrowingStream { continuation in
             let task = Task {
@@ -45,12 +80,15 @@ public struct AIClient: Sendable {
                         try await runCommand(
                             system: system, user: Self.flatten(context: context, turns: turns), continuation)
                     case .anthropic:
-                        try await anthropic(
-                            system: system, messages: Self.anthropicMessages(context: context, turns: turns),
-                            continuation)
+                        let messages = Self.anthropicMessages(context: context, turns: turns)
+                        try await resolvingModel(continuation) { model, list in
+                            try await anthropic(system: system, messages: messages, model: model, list, continuation)
+                        }
                     default:
-                        try await openAICompatible(
-                            system: system, messages: Self.plainMessages(context: context, turns: turns), continuation)
+                        let messages = Self.plainMessages(context: context, turns: turns)
+                        try await resolvingModel(continuation) { model, _ in
+                            try await openAICompatible(system: system, messages: messages, model: model, continuation)
+                        }
                     }
                     continuation.finish()
                 } catch {
@@ -90,6 +128,47 @@ public struct AIClient: Sendable {
         let history = turns.dropLast().map { ($0.role == .user ? "User: " : "Assistant: ") + $0.text }.joined(
             separator: "\n\n")
         return context + "\n\n<conversation_so_far>\n" + history + "\n</conversation_so_far>\n\nUser: " + last.text
+    }
+
+    // MARK: Choosing the model of a request
+
+    /// Resolves the stored value, sends, and on "model not found" fetches the list again and, for a family,
+    /// resolves and sends once more. `send` gets the id and the list it was resolved against.
+    private func resolvingModel(
+        _ out: AsyncThrowingStream<ReplyEvent, Error>.Continuation,
+        send: (String, [ModelInfo]) async throws -> Void
+    ) async throws {
+        let value = settings.model.trimmingCharacters(in: .whitespaces)
+        let isFamily = ModelCatalog.selection(stored: value, kind: settings.kind) == .family(value)
+        var list = await source?.models() ?? []
+        var model = try await resolve(value, &list)
+        do {
+            try await send(model, list)
+        } catch let failure as HTTPFailure where failure.modelNotFound && source != nil {
+            list = try await source?.refresh() ?? list
+            guard isFamily else {
+                throw NabError("\(ModelNames.display(value)) is no longer available. Choose another model.")
+            }
+            let again = try await resolve(value, &list)
+            guard again != model else { throw failure }
+            model = again
+            try await send(model, list)
+        }
+    }
+
+    /// The id a request carries for `value`. Without a model source a value goes out as it is.
+    private func resolve(_ value: String, _ list: inout [ModelInfo]) async throws -> String {
+        guard let source else { return value }
+        switch ModelCatalog.resolve(value, kind: settings.kind, models: list) {
+        case .id(let id): return id
+        case .needsList:
+            list = try await source.refresh()
+            return try await resolve(value, &list)
+        case .unknownFamily(let name):
+            throw NabError(
+                "\(ModelCatalog.title(ofFamily: name)) isn't available on this account. Choose another model.")
+        case .flagless, .alias: return value
+        }
     }
 
     /// Model ids the server offers, sorted.
@@ -170,33 +249,64 @@ public struct AIClient: Sendable {
 
     // MARK: Anthropic
 
-    /// Raw HTTP: there is no official Swift SDK. Server-side fallbacks are on for the models that
-    /// support them, so a classifier refusal is retried on another model instead of failing.
+    /// The most output a request asks for: 64k, or less when the model's listed limit is lower.
+    static func maxTokens(for model: String, in list: [ModelInfo]) -> Int {
+        min(64000, list.first { $0.id == model }?.maxOutput ?? 64000)
+    }
+
+    /// Raw HTTP: there is no official Swift SDK. A Claude model is asked for server-side fallbacks, so a classifier
+    /// refusal is retried on another model instead of failing. A model the API refuses them for is sent once more
+    /// without, and remembered, so later requests go out without them.
     private func anthropic(
-        system: String, messages: [[String: Any]], _ out: AsyncThrowingStream<String, Error>.Continuation
+        system: String, messages: [[String: Any]], model: String, _ list: [ModelInfo],
+        _ out: AsyncThrowingStream<ReplyEvent, Error>.Continuation
+    ) async throws {
+        let refused = await source?.noFallbacks() ?? []
+        let fallbacks = model.hasPrefix("claude-") && !refused.contains(model)
+        do {
+            try await anthropicRequest(system: system, messages: messages, model: model, list, fallbacks, out)
+        } catch let failure as HTTPFailure
+            where fallbacks && failure.status == 400 && failure.message.contains("fallbacks")
+        {
+            await source?.rememberNoFallbacks(model)
+            try await anthropicRequest(system: system, messages: messages, model: model, list, false, out)
+        }
+    }
+
+    private func anthropicRequest(
+        system: String, messages: [[String: Any]], model: String, _ list: [ModelInfo], _ fallbacks: Bool,
+        _ out: AsyncThrowingStream<ReplyEvent, Error>.Continuation
     ) async throws {
         var request = URLRequest(url: try endpoint("/messages"))
         request.httpMethod = "POST"
         authorize(&request)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = [
-            "model": settings.model,
-            "max_tokens": 64000,
+            "model": model,
+            "max_tokens": Self.maxTokens(for: model, in: list),
             "stream": true,
             "system": system,
             "messages": messages,
         ]
-        if ClaudeModels.withServerFallbacks.contains(settings.model) {
+        if fallbacks {
             request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
             body["fallbacks"] = "default"
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        out.yield(.model(model))
         try await events(request) { json in
             switch json["type"] as? String {
+            case "message_start":
+                // With fallbacks another model may answer; the stream says which.
+                if let answering = (json["message"] as? [String: Any])?["model"] as? String, answering != model {
+                    out.yield(.model(answering))
+                }
             case "content_block_delta":
                 let delta = json["delta"] as? [String: Any]
-                if delta?["type"] as? String == "text_delta", let text = delta?["text"] as? String { out.yield(text) }
+                if delta?["type"] as? String == "text_delta", let text = delta?["text"] as? String {
+                    out.yield(.text(text))
+                }
             case "message_delta":
                 if (json["delta"] as? [String: Any])?["stop_reason"] as? String == "refusal" {
                     throw NabError("The model declined to answer.")
@@ -212,7 +322,8 @@ public struct AIClient: Sendable {
     // MARK: OpenAI-compatible
 
     private func openAICompatible(
-        system: String, messages: [[String: Any]], _ out: AsyncThrowingStream<String, Error>.Continuation
+        system: String, messages: [[String: Any]], model: String,
+        _ out: AsyncThrowingStream<ReplyEvent, Error>.Continuation
     ) async throws {
         var request = URLRequest(url: try endpoint("/chat/completions"))
         request.httpMethod = "POST"
@@ -224,17 +335,23 @@ public struct AIClient: Sendable {
         }
         request.httpBody = try JSONSerialization.data(
             withJSONObject: [
-                "model": settings.model,
+                "model": model,
                 "stream": true,
                 "messages": [["role": "system", "content": system]] + messages,
             ] as [String: Any])
 
+        out.yield(.model(model))
+        var reported = model
         try await events(request) { json in
             if let error = json["error"] as? [String: Any] {
                 throw NabError(error["message"] as? String ?? "The server returned an error.")
             }
+            if let answering = json["model"] as? String, !answering.isEmpty, answering != reported {
+                reported = answering
+                out.yield(.model(answering))
+            }
             let choice = (json["choices"] as? [[String: Any]])?.first
-            if let text = (choice?["delta"] as? [String: Any])?["content"] as? String { out.yield(text) }
+            if let text = (choice?["delta"] as? [String: Any])?["content"] as? String { out.yield(.text(text)) }
         }
     }
 
@@ -304,10 +421,10 @@ public struct AIClient: Sendable {
     private static func check(_ response: URLResponse, _ body: Data) throws {
         guard let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) else { return }
         let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-        let message =
-            ((json?["error"] as? [String: Any])?["message"] as? String)
-            ?? String(data: body, encoding: .utf8)?.prefix(200).description
-        throw NabError("HTTP \(http.statusCode): \(message ?? "request failed")")
+        let error = json?["error"] as? [String: Any]
+        let message = (error?["message"] as? String) ?? String(data: body, encoding: .utf8)?.prefix(200).description
+        throw HTTPFailure(
+            status: http.statusCode, type: error?["type"] as? String, message: message ?? "request failed")
     }
 
     // MARK: Command line
@@ -326,7 +443,7 @@ public struct AIClient: Sendable {
 
     /// Runs the CLI in the user's login shell from an empty folder (so no project instructions are
     /// picked up), writes the prompt to stdin and streams stdout.
-    private func runCommand(system: String, user: String, _ out: AsyncThrowingStream<String, Error>.Continuation)
+    private func runCommand(system: String, user: String, _ out: AsyncThrowingStream<ReplyEvent, Error>.Continuation)
         async throws
     {
         let process = Process()
@@ -384,28 +501,38 @@ public struct AIClient: Sendable {
             try await Self.eachLine(of: output.fileHandleForReading.bytes) { line in
                 guard let line else { return false }
                 guard structured else {
-                    out.yield(line + "\n")
+                    out.yield(.text(line + "\n"))
                     return true
                 }
                 guard let json = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
                     return true
                 }
                 switch json["type"] as? String {
+                case "system":
+                    // The init message names the model that will answer, an alias already resolved.
+                    if json["subtype"] as? String == "init", let model = json["model"] as? String, !model.isEmpty {
+                        out.yield(.model(model))
+                    }
                 case "stream_event":
                     let event = json["event"] as? [String: Any]
                     let delta = event?["delta"] as? [String: Any]
+                    if event?["type"] as? String == "message_start",
+                        let model = (event?["message"] as? [String: Any])?["model"] as? String, !model.isEmpty
+                    {
+                        out.yield(.model(model))
+                    }
                     if event?["type"] as? String == "content_block_delta", delta?["type"] as? String == "text_delta",
                         let text = delta?["text"] as? String
                     {
                         streamed = true
-                        out.yield(text)
+                        out.yield(.text(text))
                     }
                 case "result":
                     let result = json["result"] as? String
                     if json["is_error"] as? Bool == true {
                         failure = result ?? "Claude Code reported an error."
                     } else if !streamed, let result {
-                        out.yield(result)
+                        out.yield(.text(result))
                     }
                 default: break
                 }
@@ -437,6 +564,25 @@ extension AIClient {
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
             if process.isRunning { kill(pid, SIGKILL) }
         }
+    }
+}
+
+/// A provider's HTTP error: the status, the error type when the body names one, and the provider's words.
+struct HTTPFailure: Error, LocalizedError, Equatable {
+    let status: Int
+    let type: String?
+    let message: String
+
+    var errorDescription: String? { "HTTP \(status): \(message)" }
+
+    /// The provider does not know the model: Anthropic's `not_found_error`, or a 400/404 that says so about the model.
+    var modelNotFound: Bool {
+        if type == "not_found_error" { return true }
+        guard status == 404 || status == 400 else { return false }
+        let text = message.lowercased()
+        return text.contains("model")
+            && ["not found", "not_found", "does not exist", "not a valid model", "no such model", "unknown model"]
+                .contains { text.contains($0) }
     }
 }
 

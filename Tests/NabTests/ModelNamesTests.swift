@@ -26,8 +26,10 @@ struct ModelNamesTests {
     }
 
     @Test func listsModelsPerProvider() {
-        #expect(ModelNames.choices(for: .claudeCLI) == ClaudeModels.current)
-        #expect(ModelNames.choices(for: .anthropic) == ClaudeModels.current)
+        // Before a list arrives, the Claude providers offer the families and never a version.
+        #expect(ModelNames.choices(for: .claudeCLI) == ["fable", "opus", "sonnet", "haiku"])
+        #expect(ModelNames.choices(for: .anthropic) == ["fable", "opus", "sonnet", "haiku"])
         #expect(ModelNames.choices(for: .ollama).isEmpty)
+        #expect(ModelNames.display("opus") == "Opus")
     }
 }

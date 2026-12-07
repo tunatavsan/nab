@@ -214,7 +214,10 @@ struct SettingsAICard: View {
             }
         }
         let others = models.filter { name in !list.contains { $0.id == name } }
-        return SettingsRow(title: "Model") {
+        return SettingsRow(
+            title: "Model",
+            detail: assistant.settings.commandIgnoresModel ? "Your custom command ignores the model." : nil
+        ) {
             Menu {
                 ForEach(list) { choice in
                     Button {
@@ -418,7 +421,7 @@ struct SettingsAICard: View {
     private func loadModels() async {
         models = []
         if kind == .claudeCLI {
-            models = ClaudeModels.current
+            models = ModelCatalog.seed
             return
         }
         guard !kind.isCLI else { return }
@@ -477,16 +480,23 @@ struct SettingsAICard: View {
         Task {
             do {
                 var answer = ""
+                var model = client.modelLabel
                 let turns = [ChatMessage(role: .user, text: "Reply with the single word: ready")]
-                for try await chunk in client.reply(context: "<nab_context sources=\"0\"></nab_context>", turns: turns)
-                { answer += chunk }
+                for try await event in client.reply(
+                    context: "<nab_context sources=\"0\"></nab_context>", turns: turns)
+                {
+                    switch event {
+                    case .text(let chunk): answer += chunk
+                    case .model(let id): model = id
+                    }
+                }
                 let elapsed = ContinuousClock.now - start
                 let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
                 test =
                     answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? .failed("Connected, but the model sent an empty answer.")
                     : .passed(
-                        "\(ModelChoices.displayName(for: client.modelLabel)) answered in \(seconds.formatted(.number.precision(.fractionLength(1)))) s"
+                        "\(ModelChoices.displayName(for: model)) answered in \(seconds.formatted(.number.precision(.fractionLength(1)))) s"
                     )
             } catch {
                 test = .failed(error.localizedDescription)

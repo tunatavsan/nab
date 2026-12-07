@@ -271,6 +271,20 @@ final class ListProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
             return
         }
+        // URLSession hands an uploaded body to a protocol as a stream; the handler and the record get it as data.
+        var request = request
+        if request.httpBody == nil, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                guard count > 0 else { break }
+                data.append(buffer, count: count)
+            }
+            request.httpBody = data
+        }
         Self.requests.withLock { $0[host, default: []].append(request) }
         guard let answer = handler(request),
             let response = HTTPURLResponse(

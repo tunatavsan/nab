@@ -163,7 +163,7 @@ struct ProviderChooser: View {
         model = ""
         guard let assistant, let kind = selected, !kind.isCLI || kind == .claudeCLI else { return }
         if kind == .claudeCLI {
-            models = ClaudeModels.current
+            models = ModelCatalog.seed
             return
         }
         var settings = AISettings()

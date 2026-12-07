@@ -39,9 +39,9 @@ public enum ProviderKind: String, Codable, CaseIterable, Sendable, Identifiable 
     /// there, which is why a missing entry and the old id both mean "the newest opus".
     public var defaultModel: String { self == .anthropic ? "opus" : "" }
 
-    /// Offered in the model menu when the provider cannot list its own models.
+    /// Offered in the model menu when the provider cannot list its own models: the Claude families, never versions.
     public var suggestedModels: [String] {
-        self == .claudeCLI || self == .anthropic ? ClaudeModels.current : []
+        self == .claudeCLI || self == .anthropic ? ModelCatalog.seed : []
     }
 
     /// Reasoning effort levels the provider's CLI accepts, lowest first; empty when the provider has no such setting.
@@ -68,15 +68,6 @@ public enum ProviderKind: String, Codable, CaseIterable, Sendable, Identifiable 
         default: ""
         }
     }
-}
-
-/// Current Claude models, shared by the model menu and the Anthropic request.
-public enum ClaudeModels {
-    public static let current = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1"]
-    /// Models that accept `fallbacks`, so a refusal is retried on another model instead of failing.
-    static let withServerFallbacks: Set<String> = [
-        "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
-    ]
 }
 
 public struct AISettings: Codable, Sendable, Equatable {
@@ -106,6 +97,11 @@ public struct AISettings: Codable, Sendable, Equatable {
     public var command: String {
         get { commands[kind] ?? kind.defaultCommand }
         set { commands[kind] = newValue }
+    }
+
+    /// True when the provider is a CLI whose command never reads `$NAB_MODEL`, so the model choice has no effect.
+    public var commandIgnoresModel: Bool {
+        kind.isCLI && !command.contains("NAB_MODEL")
     }
 
     /// True when the provider is a CLI whose command never reads `$NAB_EFFORT`, so the effort setting has no effect.
