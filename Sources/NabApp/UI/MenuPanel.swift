@@ -501,6 +501,8 @@ struct PanelAnswer: Identifiable, Equatable {
     let title: String
     let subtitle: String
     let phase: PanelLayout.AnswerPhase
+    /// The covers of the records the row's preview shows.
+    let covers: [[URL]]
 }
 
 extension Assistant {
@@ -521,13 +523,18 @@ extension Assistant {
             } else {
                 phase = .read
             }
-            let scope = RackText.count(Tally(preview.entryIDs.compactMap { byID[$0] }))
+            let status: String? =
+                switch phase {
+                case .writing: "Writing"
+                case .failed: "Failed"
+                case .unseen, .read: nil
+                }
             return PanelAnswer(
-                id: chat, entryIDs: preview.entryIDs, title: preview.title,
-                subtitle: PanelLayout.subtitle(
-                    phase: phase, scope: scope, model: preview.model.map(ModelNames.display),
-                    date: preview.updatedAt, now: now),
-                phase: phase)
+                id: chat, entryIDs: preview.entryIDs, title: PreviewRow.title(of: preview),
+                subtitle: PreviewRow.secondLine(
+                    name: PreviewRow.recordName(of: preview.entryIDs, in: byID),
+                    when: phase == .writing ? nil : PreviewRow.when(preview.updatedAt), status: status),
+                phase: phase, covers: PreviewRow.covers(of: preview.entryIDs, in: byID))
         }
     }
 }
@@ -678,7 +685,7 @@ private struct AnswerRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                marker.frame(width: PanelMetrics.markerWidth)
+                PreviewThumbs(covers: answer.covers)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(answer.title)
                         .font(Typeface.button)
@@ -690,6 +697,7 @@ private struct AnswerRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                marker.frame(width: PanelMetrics.markerWidth)
                 KeyCapGroup(["⌘", "\(number)"])
                     .opacity(PanelMetrics.hintOpacity)
             }
@@ -713,8 +721,7 @@ private struct AnswerRow: View {
         case .writing: LimeSpinner(size: 10)
         case .unseen: Circle().fill(Palette.accent).frame(width: PanelMetrics.dotSize, height: PanelMetrics.dotSize)
         case .failed: Image(systemName: "exclamationmark").font(Typeface.iconMicro).foregroundStyle(Palette.error)
-        case .read:
-            Image(systemName: "text.bubble").font(Typeface.iconMicro).foregroundStyle(Palette.inkTertiary)
+        case .read: EmptyView()
         }
     }
 }

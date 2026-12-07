@@ -1117,38 +1117,57 @@ private struct StripLine: View {
     }
 }
 
-/// The `Recent` chip: the latest chats, newest first, with when they were and what they are doing.
+/// The `Recent` chip: the latest chats, newest first, each with a small preview of its first record, the question
+/// and, under it, the record's name and when.
 private struct RecentMenu: View {
     let assistant: Assistant
     let center: CaptureCenter
     let pick: (String) -> Void
+    @Environment(\.colorScheme) private var scheme
+    /// Bumped when covers finish loading, so the menu draws them.
+    @State private var loadedCovers = 0
 
     var body: some View {
         let rows = AskLayout.recent(assistant.previews(entries: center.entries))
+        let byID = Dictionary(center.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         if !rows.isEmpty {
             MenuChip(title: "Recent") {
                 ForEach(rows) { row in
                     Button {
                         pick(row.id)
                     } label: {
-                        label(row)
+                        label(row, byID: byID)
                     }
                 }
             }
             .help("Your latest chats")
+            .task(id: rows.map(\.id)) {
+                for row in rows {
+                    for covers in PreviewRow.covers(of: row.entryIDs, in: byID)
+                    where ThumbnailCache.cached(covers) == nil {
+                        _ = await ThumbnailCache.image(covers)
+                        loadedCovers += 1
+                    }
+                }
+            }
             .onAppear { UIProbe.state("ask recent rows", "=\(rows.count) first=\(rows[0].title)") }
         }
     }
 
-    @ViewBuilder private func label(_ row: ChatPreview) -> some View {
-        let when = row.updatedAt.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
-        let text = AskLayout.clipped(row.title, to: 52) + " · " + when
-        if assistant.streaming.contains(row.id) {
-            Label(text, systemImage: "ellipsis")
-        } else if assistant.unseen.contains(row.id) {
-            Label(text, systemImage: "circle.fill")
+    @ViewBuilder private func label(_ row: ChatPreview, byID: [String: Entry]) -> some View {
+        let title = AskLayout.clipped(PreviewRow.title(of: row), to: 52)
+        let second = PreviewRow.secondLine(
+            name: PreviewRow.recordName(of: row.entryIDs, in: byID), when: PreviewRow.when(row.updatedAt))
+        let state = assistant.streaming.contains(row.id) ? "… " : (assistant.unseen.contains(row.id) ? "● " : "")
+        let covers = PreviewRow.covers(of: row.entryIDs, in: byID)
+        if let image = PreviewImage.render(covers: covers, scheme: scheme) {
+            Label {
+                Text(state + title + "\n" + second)
+            } icon: {
+                Image(nsImage: image)
+            }
         } else {
-            Text(text)
+            Text(state + title + "\n" + second)
         }
     }
 }

@@ -14,6 +14,8 @@ public struct ChatPreview: Identifiable, Sendable, Hashable {
     public let id: String
     public let entryIDs: [String]
     public let title: String
+    /// True when the chat was never asked a question of its own: it only holds the summary of its records.
+    public let isSummary: Bool
     /// The first words of the last answer, markup and citations removed.
     public let excerpt: String
     /// The plain text of every answer, oldest first, for the search to look through.
@@ -41,7 +43,9 @@ public struct ChatPreview: Identifiable, Sendable, Hashable {
         cites = answer.map { Self.cites(in: $0.text) } ?? []
         if let question = chat.messages.first(where: { $0.role == .user && !$0.isSummaryRequest }) {
             title = Self.plain(question.text)
+            isSummary = false
         } else {
+            isSummary = true
             title = Self.summaryTitle(
                 firstName: chat.entryIDs.first.flatMap(titleOf), count: chat.entryIDs.count,
                 counted: RackText.count(tallyOf(chat.entryIDs)))

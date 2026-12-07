@@ -334,3 +334,16 @@ extension Palette {
     /// The knob of a switch.
     static let knob = Color.white
 }
+
+/// The small preview of a chat in `Recent` and in the panel's Answers: a thumbnail of its first record, or two, the
+/// second peeking out behind the first.
+enum PreviewMetrics {
+    static let width: CGFloat = 36
+    static let height: CGFloat = 20
+    /// A second thumbnail sits this far to the right of, and above, the first.
+    static let stackX: CGFloat = 4
+    static let stackY: CGFloat = 3
+    /// Space for the stack, so rows line up whether a chat shows one thumbnail or two.
+    static let slotWidth = width + stackX
+    static let slotHeight = height + stackY
+}
