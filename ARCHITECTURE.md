@@ -5,11 +5,11 @@ agent (`LSUIElement`): it lives in the menu bar and shows a Dock icon only while
 
 | Target | Depends on | Contents |
 | --- | --- | --- |
-| `NabCore` | Foundation, CryptoKit, AVFoundation, ImageIO | `Capture` with its transcript and its `Media` (photos and clips), `SourceProvider` and `SourceRegistry`, `ContextPack`, `CopyPayload`, `Conversation`, `Citation`, `LibraryStore`, `Gate`, the media pipeline (`MediaFolder`, `MediaFileName`, `MediaDownloader`, `MediaProbe`), and the pure logic behind the interface: `HomeLayout`, `HomeGrid`, `LibrarySearch`, `TranscriptSearch`, `AskScope`, `ChatStamp`, `RackText` and `SessionGrouping`. |
+| `NabCore` | Foundation, CryptoKit, AVFoundation, ImageIO | `Capture` with its transcript and its `Media` (photos and clips), `SourceProvider` and `SourceRegistry`, `ContextPack`, `CopyPayload`, `Conversation`, `Citation`, `LibraryStore`, `Gate`, the media pipeline (`MediaFolder`, `MediaFileName`, `MediaDownloader`, `MediaProbe`), and the pure logic behind the interface: `ThreadList`, `ThreadLayout`, `LibrarySearch`, `TranscriptSearch`, `AskScope`, `AskPresence`, `AskLayout`, `PanelLayout`, `PreviewRow`, `ChatStamp`, `RackText` and `SessionGrouping`. |
 | `NabYouTube` | `NabCore` | `YouTubeSource`: link parsing, the player request, caption tracks, captions and chapters. `YouTubePage`: the same read from the browser tab, for a video that needs an account. |
 | `NabPinterest` | `NabCore` | `PinterestSource`: link parsing, share links, the pin request and its page fallback, and the choice of the best photo or clip. |
 | `NabSources` | `NabCore`, `NabYouTube`, `NabPinterest` | `SourceRegistry.standard`: the one list of sources. |
-| `NabAI` | `NabCore` | `AISettings`, `ProviderKind`, `Keychain` and `AIClient`, which streams one assistant turn from any provider; `ModelNames`, `ModelChoices` and `ProviderInfo` (provider status and probe) feed the settings page. |
+| `NabAI` | `NabCore` | `AISettings`, `ProviderKind`, `Keychain` and `AIClient`, which streams one assistant turn from any provider; `ModelCatalog` (families and the model menus, pure), `ModelStore` (each provider's model list, kept in `models.json`), `ModelNames`, and `ProviderStatus` and `ProviderProbe` (provider status and probe) feed the model menus and the settings page. |
 | `NabApp` | all of the above | The app: `Capture/` (shortcut, browser bridge, `CaptureCenter`, `Assistant`), `UI/` (menu panel, rack, library and its pages, ask window, search palette, chat, settings) and `Design/` (tokens, motion, fonts, the reveal and the frame probe). |
 | `NabCLI` | `NabCore`, `NabSources` | The `nab` command. |
 
@@ -155,18 +155,27 @@ see.
      server-sent events.
    - **Command-line tools** (Claude Code, Codex): the user's command runs in their login shell from an empty
      temporary folder, the prompt goes in on standard input, and `$NAB_SYSTEM`, `$NAB_MODEL` and `$NAB_EFFORT` carry
-     the system prompt, model and effort. `CLIPath` appends `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`
+     the system prompt, model and effort. Claude Code's default command passes `--safe-mode` (Claude Code 2.1.169 and
+     later), so the user's CLAUDE.md, skills, plugins, hooks and MCP servers take no part, with `--tools ""`,
+     `--strict-mcp-config` and `--no-session-persistence`; a stored copy of the earlier default moves to it once, and a
+     command the user edited is kept. `CLIPath` appends `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`
      to `PATH`, because an app opened from the Dock starts with the system path. Claude Code's `stream-json` output is
      parsed for token deltas. `CLIStatus` reads `--version`, `claude auth status` and `codex login status` for the
      setup guide in Settings; Nab never runs an install or sign-in command.
-3. Answers are written to the conversation about 30 times a second while they stream. The chat is saved under
+3. A stored model is a family (`opus`) or a full id (`ModelCatalog`). The APIs resolve a family to the newest id in
+   the provider's list when a turn goes out; the CLIs take any value as it is. `ModelStore` keeps each provider's list
+   in `models.json` in the data folder and fetches it again whenever the settings page shows it, when a model menu
+   opens on a list older than a day, and when the provider says a model is not found. The model that actually
+   answered (Claude Code's `init` event, an API's answer) is written on the message, so the label under an answer
+   names it.
+4. Answers are written to the conversation about 30 times a second while they stream. The chat is saved under
    `~/Library/Application Support/Nab/Chats` when the question is sent, every two seconds while the answer streams
    (with its last message marked `stopped`, so an answer cut off by a quit or a crash opens as stopped) and when it
    ends; saves and deletions run one after another. Quitting while an answer is written or a question is held asks
    first. A finished summary of a single video is also stored on its capture, so it travels with the video in copied
    context packs. `PackNumbering` numbers the pack in the chat's own order, so a record that cannot be read keeps its
    number and a timecode never points at another video.
-4. `Citation.link` turns `[12:40]` and `[2 12:40]` in an answer into `nab-cite:` links, and every timecode click in the
+5. `Citation.link` turns `[12:40]` and `[2 12:40]` in an answer into `nab-cite:` links, and every timecode click in the
    app, cited or not, goes to `PlaybackRouter.play(entryID:at:)` (see Playing a moment). ⌘-click opens the transcript
    at that moment instead. Links in an answer reach the app's own `OpenURLAction` whether the text is streaming or
    selectable; other links in an answer open only when they are `http` or `https`.
@@ -371,10 +380,11 @@ keychain:
   `URLSession` (partial files, retries, cancelling), the saved file's facts, and what a copy or a drag carries.
 - **Library and context pack:** passages, the registry, the pack's structure, text from a video that tries to close the
   pack's tags, timecodes, the store's files (including long chat ids and unreadable entries) and the `Gate`.
-- **Interface logic:** home grouping, filters and grid placement, library search, find in a transcript, the ask scope, chat stamps,
-  rack text and session grouping, all as plain values.
-- **Conversations and settings:** citations, failed turns, prompt language, model names and choices, what is stored and
-  how old defaults migrate.
+- **Interface logic:** the thread list and its filters, a record page's layout and moments, library search, find in a
+  transcript, the ask scope, the ask window's states and sizes, the panel's rows, previews, chat stamps, rack text and
+  session grouping, all as plain values.
+- **Conversations and settings:** citations, failed turns, prompt language, model names, families and menus, what is
+  stored and how old defaults migrate.
 - **AI client:** the prompts sent to each provider, server-sent events, server addresses, and the Anthropic and
   OpenAI-compatible streams end to end against a stubbed `URLSession`.
 - **Command-line providers:** small shell commands that ignore their input, flood standard error, fail, print Markdown

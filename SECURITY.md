@@ -29,7 +29,8 @@ verified, and reporters are credited unless they prefer otherwise.
 ## What Nab does with your data
 
 Nab sends requests to YouTube to read a video, to Pinterest to read a pin and download its photos and clips, and to
-the AI provider you configure when you summarize or ask a question. It has no account, no analytics and no server of
+the AI provider you configure when you summarize or ask a question. To fill the model menu it asks an API provider
+for its list of models, with the key you gave it, and keeps the list in `models.json` in the data folder. It has no account, no analytics and no server of
 its own. Your library and chats are JSON files in `~/Library/Application Support/Nab`; API keys are kept in the macOS
 keychain. Saved photos and clips are ordinary files in the media folder (`~/Downloads/Nab` unless you chose another).
 
@@ -46,7 +47,9 @@ at launch, Nab removes only `.partial` files that carry its own name pattern. Re
 deletes a saved file.
 
 The Claude Code and Codex providers run the command shown in Settings in your login shell, as you. Treat that field
-like a line in your shell profile. To show whether they are set up, Nab runs `--version`, `claude auth status` and
+like a line in your shell profile. Claude Code's default command passes `--safe-mode` (Claude Code 2.1.169 and later)
+and `--tools ""`, so the transcript and the question reach no CLAUDE.md, skill, plugin, hook or MCP server of yours
+and Claude Code has no tools to act with. A command you edited is kept as you wrote it. To show whether they are set up, Nab runs `--version`, `claude auth status` and
 `codex login status`, reads only the state and the sign-in method from the answer, and never shows or logs the account.
 It never runs an install or sign-in command itself.
 

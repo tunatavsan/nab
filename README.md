@@ -17,7 +17,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/chat.png" alt="The Nab library: a summary of three videos with timecode links, one transcript open beside it" width="860">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-dark.png">
+    <img src="docs/images/library-light.png" alt="The Nab library: a video's page with its player, the moments its summary quotes as timecodes, and the transcript beside them" width="860">
+  </picture>
 </p>
 
 Nab lives in the menu bar. Press **⌃⌥N** while a YouTube video or a Pinterest pin is open in your browser and Nab reads
@@ -33,11 +36,11 @@ OpenAI API, OpenRouter, or a local model through Ollama or LM Studio.
   scroll, expand or clean up.
 - **Context, not a wall of text.** Every source is tagged, chapters are kept, and the transcript is grouped into
   timecoded passages, so a model can quote a moment and you can check it.
-- **Answers you can verify.** In the chat, every claim carries its timecode. In a chat about one video, a click scrolls
-  the transcript to the passage it rests on; ⌘-click, or any click in a chat about several videos, opens the video at
-  that second.
+- **Answers you can verify.** Every claim in an answer carries its timecode. A click plays the video from that moment,
+  ⌘-click opens the transcript there, and a video's page lists the moments its answers quote beside the player.
 - **The model you already use.** Pick the provider, the model and the answer language, and edit the system prompt and
-  the summary request in Settings. API keys are kept in the macOS keychain.
+  the summary request in Settings. Pick a model family such as Opus or Sonnet and Nab uses its newest model, so a new
+  model needs no update of Nab. API keys are kept in the macOS keychain.
 - **Many at once.** Videos are fetched in parallel, and a request that stalls is retried on a fresh connection, so a
   batch of twenty takes seconds, not minutes.
 - **Pins at full size.** Nab saves the original photo or the largest clip Pinterest offers a signed-out browser, not
@@ -57,14 +60,20 @@ OpenAI API, OpenRouter, or a local model through Ollama or LM Studio.
 | **Sessions** | Videos nabbed close together form a session. A rack under the menu bar icon deals each one in as it arrives and the icon counts them. Copying or summarizing a session, ⌃⌥X, or five quiet minutes start the next one, and the library keeps each set together. |
 | **Transcript** | Details, chapters and captions in the video's original language, even when YouTube offers dubbed tracks, preferring a human-made track over automatic captions. |
 | **Context pack** | One block of text for any number of videos: tagged sources, an index, chapters, the description and the timecoded transcript. Copy it, or export it as Markdown. |
-| **Chat** | Summarize a video or a whole session, then keep asking. Answers stream in, cite timecodes and are saved with the video. |
-| **Player** | Click a timecode and the video plays from that moment: in its browser tab if it is already open there, otherwise on its page in the library, with the player on top. Pin the player to keep it floating above other apps; while it is pinned, timecodes play there. With **Play videos in** set to Browser, a new tab opens instead of the library. ⌘-click opens the transcript at the moment. |
-| **Library** | One window, four pages. **Home** lists the open session and earlier ones by day, with their chats. A **session page** holds the chat and, beside it, a transcript drawer that opens from a source card or a timecode. A **video page** shows chapters and the transcript, with find (⌘F) and a timeline. **Settings** is the fourth. ⌘[ and ⌘] go back and forward. |
-| **Search** | ⌘K searches video titles, chats and transcript lines, and jumps to the moment. |
-| **Ask window** | ⌃⌥S reads the front tab. If it is a video or a pin, Nab adds it and opens a floating glass window near the top of the screen on that one item, with the question field focused. Nothing is sent until you ask or press **Summarize** (⌘↩). Without a supported tab, it opens on the open session, or on the latest item when the session is empty. A question typed while the item is still loading goes out as soon as it arrives. Esc closes it, ⇥ switches between the item and the session, ⌘O opens the chat in the library and ⌘C copies the answer. |
-| **Menu bar** | The icon opens a panel with the session and its Copy all, Ask AI and New session buttons, plus paste, export, the library and Settings. Right-click it to switch to a monochrome icon, reopen the welcome or quit. The rack under the icon shows what a shortcut just did. |
+| **Chat** | Summarize a video or a whole session, then keep asking. Answers stream in, cite timecodes and are saved with the video. The line under an answer names the model that wrote it. |
+| **Player** | Click a timecode and the video plays from that moment: in its browser tab if it is already open there, otherwise on the video's page in the library. Pin the player to keep it floating above other apps; while it is pinned, timecodes play there. With **Play videos in** set to Browser, a new tab opens instead of the library. ⌘-click opens the transcript at the moment. |
+| **Library** | One window: a sidebar of everything you nabbed, and the page of what you pick. The sidebar lists the open session first, then earlier sessions, single items and chats by day, each with its state (reading, writing, an unread answer, how many answers); filter it to answers or to one source. A page opens on its answer when it has one, with the sources on top and a transcript drawer (⌘T). A single video also has a **Transcript** mode: the player with the chips and the moments its answers quote, and the transcript with find (⌘F) and a timeline. ⌘-click and ⇧-click select several items to ask about together. Removing an item or clearing a chat can be undone for six seconds. Settings is a page of the same window; ⌘[ and ⌘] go back and forward, and ⌃⌘S hides the sidebar. |
+| **Search** | ⌘K searches titles, chats (by what their answers say) and transcript lines, and jumps to the moment. |
+| **Ask window** | ⌃⌥S reads the front tab. If it is a video or a pin, Nab adds it and opens a floating window on that item's chat, with the question field focused; the same video brings back the same chat and its draft. Nothing is sent until you ask or press **Summarize** (⌘↩). Without a supported tab, it opens the newest chat that is being written or has an unread answer, and otherwise the open session. A question typed while the item is still loading goes out as soon as it arrives. The window closes on Esc, a click outside or another app coming to the front, unless you pin it (⌘P). An answer keeps writing after it closes, and a card under the menu bar icon says when it is ready. A strip under the header names other chats being written or unread (⌘1, ⌘2), **Recent** lists earlier chats with a thumbnail, ⇥ switches between the item and the session, ⌘O opens the chat in the library and ⌘C copies the answer. |
+| **Menu bar** | The icon opens a panel. **Answers** lists the chats being written, then the unread ones, then the latest, each with a thumbnail of its first item; a click, or ⌘1 to ⌘3, opens one in the ask window. Below it are the session with **Copy all**, **Ask AI** and **End session**, then Nab the tab in front, paste links, the library and Settings; ↑, ↓ and ↩ work in the panel. The icon keeps a dot while an answer is unread. Right-click it to switch to a monochrome icon, reopen the welcome or quit. The rack under the icon shows what a shortcut just did. |
 | **Welcome** | The first launch walks through the shortcuts, picking an AI and where videos play, inside the library window. |
 | **Command line** | `nab <links>` prints the same context pack for videos and pins, for scripts and agents. `--save <folder>` also saves the pins' photos and clips. |
+
+<p align="center">
+  <img src="docs/images/ask.png" alt="The ask window on one video: its summary with timecodes, a strip saying another chat is being written, and the key hints" width="540">
+  &nbsp;
+  <img src="docs/images/menu.png" alt="The menu bar panel: Answers with a thumbnail for each chat, then the open session and its actions" width="224">
+</p>
 
 ## Getting started
 
@@ -90,7 +99,7 @@ Open **Settings** (⌘,) in the library window and pick a provider:
 
 | Provider | What you need |
 | --- | --- |
-| Claude Code | The `claude` command, signed in. Nab runs it in your login shell from an empty folder. |
+| Claude Code | The `claude` command, version 2.1.169 or later, signed in. Nab runs it in your login shell from an empty folder, in safe mode. |
 | Codex CLI | The `codex` command, signed in. |
 | Anthropic API, OpenAI API, OpenRouter | An API key, stored in your keychain. |
 | Ollama, LM Studio | The local server running with a model loaded. Nothing leaves your Mac. |
@@ -100,6 +109,18 @@ Open **Settings** (⌘,) in the library window and pick a provider:
 Settings shows whether the command is installed and signed in, with the official command to copy when it is not, and
 an effort menu next to the model. The first summary you start without having picked a provider asks you to pick one,
 then runs.
+
+**Models.** For Claude (through Claude Code, the Anthropic API or OpenRouter), the model menu offers the families under
+**Always the newest**: Fable, Opus, Sonnet and Haiku. An API gets the newest model of the family from the provider's
+current list when a question goes out, and Claude Code takes the family name as it is, so a model released later is
+used without an update of Nab. To stay on one version, pick it under **A specific version**, or type an id under
+**Other…**. The line under each answer names the model that wrote it.
+
+**Claude Code in safe mode.** The command Nab runs passes `--safe-mode`, so your own Claude Code setup takes no part
+in an answer: no CLAUDE.md, skills, plugins, hooks or MCP servers, and `--tools ""` leaves it no tools. Safe mode came
+in Claude Code 2.1.169. If Claude Code reports `unknown option '--safe-mode'`, update it (`claude update`), or take the
+flag out of the command in Settings; your hooks and plugins then load with every answer. A command you had edited
+yourself is kept as you wrote it, without the flag.
 
 ### Videos that need your account
 
@@ -146,7 +167,9 @@ You can review it in **System Settings › Privacy & Security › Automation**.
 ### What leaves your Mac
 
 Nab sends requests to YouTube to read a video, to Pinterest to read a pin and download its photos and clips, and to
-the AI provider you choose when you summarize or ask a question. The requests Nab makes to read a video or a pin
+the AI provider you choose when you summarize or ask a question. To fill the model menu, Nab also asks an API
+provider for its list of models. Claude Code runs in safe mode, so your hooks, plugins and MCP servers see neither the
+transcript nor the question. The requests Nab makes to read a video or a pin
 carry no cookie and no account, and Nab never reads your browser's cookies. A video that needs your account is read
 by its own page in your browser, which makes one more captions request there, like the ones its player makes. The
 Pinterest requests go to `www.pinterest.com` (the pin's details), `api.pinterest.com` (to follow a `pin.it` share
@@ -167,11 +190,17 @@ files in `~/Library/Application Support/Nab`; saved photos and clips are in the 
 | ⌘K | Search the library (in the library window). |
 | ⌘, | Open Settings. |
 | ⌘[ and ⌘] | Back and forward. |
-| ⌘F | Find in the transcript (video page). |
+| ⌘T | Show or hide the transcript beside an answer. |
+| ⌘F | Find in the transcript. |
 | ⌘↩ | Summarize, in an empty chat. |
+| ⌘J | Ask AI about the current page. |
 | ⇧⌘V | Add every YouTube and Pinterest link on the clipboard. |
 | ⇧⌘C | Copy the page's items: photos and clips as files, one context pack when a video is among them. |
-| ⌘J | Ask AI about the current page. |
+| ⌘⌫ | Remove the selected items from the library (Undo for six seconds). |
+| ⌃⌘S | Show or hide the sidebar. |
+
+In the ask window, Esc or ⌘W closes it, ⌘P pins it, ⌘. stops an answer, ⌘O opens the chat in the library, ⌘C copies
+the answer, and ⌘1 and ⌘2 open the chats in the strip. In the menu bar panel, ⌘1 to ⌘3 open the Answers rows.
 
 **Settings › Shortcuts** records your own combination for any of the four global shortcuts. Settings also has **New
 session after**: how many quiet minutes (1 to 60, five by default) end a session.
@@ -226,7 +255,7 @@ scripts/check.sh     # what CI runs: formatting, a build that treats warnings as
 | `NabYouTube` | Reads a YouTube video: details, caption tracks, captions and chapters. |
 | `NabPinterest` | Reads a Pinterest pin: details, photos and clips, idea pins, carousels and share links. |
 | `NabSources` | The one list of sources the app and the command line read from. |
-| `NabAI` | Providers, settings and the keychain: one streaming client for HTTP APIs and command-line tools. |
+| `NabAI` | Providers, settings and the keychain: one streaming client for HTTP APIs and command-line tools, and the model catalog that turns a family into the newest model a provider lists. |
 | `NabApp` | The menu bar app: shortcuts, browser bridge, session rack, library pages, ask window, search, chat, settings and the design system. |
 | `NabCLI` | The `nab` command. |
 
