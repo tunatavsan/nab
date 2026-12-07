@@ -46,8 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 summarize: { [weak self] ids in self?.summarize(ids) },
                 ask: { [weak self] ids in self?.ask(ids) },
                 openChat: { [weak self] ids in self?.ask(ids) },
-                // The library has no answers filter yet: "All ›" opens it as it is.
-                openAnswers: { [weak self] in self?.showLibrary(select: nil) },
+                openAnswers: { [weak self] in self?.libraryWindow().showAnswers() },
                 openSession: { [weak self] in self?.libraryWindow().showCurrentSession() },
                 openSettings: { [weak self] in self?.showSettings() },
                 copyAll: { [weak self] in self?.center.copySession() },
@@ -246,14 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "close": center.closeSession(announce: true)
             case "menu": status.show()
             case "library":
-                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-                if let id = query.first(where: { $0.name == "id" })?.value {
-                    showLibrary(select: id)
-                } else if query.contains(where: { $0.name == "session" && $0.value == "current" }) {
-                    libraryWindow().showCurrentSession()
-                } else {
-                    showLibrary(select: nil)
-                }
+                libraryWindow().open(link: url)
             case "settings": showSettings()
             case "search":
                 let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
@@ -296,9 +288,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return created
     }
 
+    /// A Library menu item: the library window does it when it is the one in front.
+    @objc func libraryCommand(_ item: NSMenuItem) {
+        guard let command = LibraryCommand(rawValue: item.tag) else { return }
+        library?.perform(command)
+    }
+
     @objc func showSettings() {
         askWindow.close()
         libraryWindow().showSettings()
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(libraryCommand(_:)), let command = LibraryCommand(rawValue: item.tag) else {
+            return true
+        }
+        return library?.canPerform(command) ?? false
     }
 }
 
@@ -327,6 +334,18 @@ enum MainMenu {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         main.addItem(submenu: edit, title: "Edit")
+
+        let library = NSMenu(title: "Library")
+        for command in LibraryCommand.allCases {
+            if [.remove, .back, .toggleSidebar].contains(command) { library.addItem(.separator()) }
+            let item = NSMenuItem(
+                title: command.title, action: #selector(AppDelegate.libraryCommand(_:)), keyEquivalent: command.key)
+            item.keyEquivalentModifierMask = command.modifiers
+            item.tag = command.rawValue
+            library.addItem(item)
+        }
+        main.addItem(submenu: library, title: "Library")
+        UIProbe.log("menu Library=[\(LibraryCommand.allCases.map(\.label).joined(separator: ", "))]")
 
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.miniaturize(_:)), keyEquivalent: "m")

@@ -7,8 +7,6 @@ import SwiftUI
 @MainActor
 final class LibraryWindowController: NSObject, NSWindowDelegate {
     static let windowID = NSUserInterfaceItemIdentifier("NabLibrary")
-    /// The window has one size: every page is laid out for it, so nothing reflows, crops or leaves a gap.
-    static let size = NSSize(width: 1240, height: 800)
     private let window: NSWindow
     private let model: LibraryModel
 
@@ -19,8 +17,9 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
         host.sizingOptions = []
         window = NSWindow(contentViewController: host)
         super.init()
-        window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
-        window.collectionBehavior.insert(.fullScreenNone)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.contentMinSize = NSSize(width: LibraryMetrics.minWidth, height: LibraryMetrics.minHeight)
         window.toolbarStyle = .unified
         window.title = "Nab"
         window.titleVisibility = .hidden
@@ -34,30 +33,40 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
         window.setFrameAutosaveName("NabLibrary")
         window.identifier = Self.windowID
         window.delegate = self
-        // Only the position is remembered; a frame saved while the window could be resized keeps its top-left corner.
-        let restored = window.setFrameUsingName("NabLibrary")
-        let topLeft = NSPoint(x: window.frame.minX, y: window.frame.maxY)
+        // The size and place the person left it at come back; a first run gets the default size, kept inside the screen.
         let screen = window.screen ?? NSScreen.main
-        window.setContentSize(
-            NSSize(width: Self.size.width, height: min(Self.size.height, screen?.visibleFrame.height ?? .infinity)))
-        if restored {
-            window.setFrameTopLeftPoint(topLeft)
+        if window.setFrameUsingName("NabLibrary") {
             window.setFrame(window.constrainFrameRect(window.frame, to: screen), display: false)
         } else {
+            let room =
+                screen?.visibleFrame.size
+                ?? NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            window.setContentSize(
+                NSSize(
+                    width: min(LibraryMetrics.defaultWidth, room.width),
+                    height: min(LibraryMetrics.defaultHeight, room.height)))
             window.center()
         }
+        reportSize()
     }
 
-    /// Brings the window forward. One id opens that video, several (or `chat`) open a session page.
     /// The window is on screen with the chat's page.
     func shows(chat: String) -> Bool { window.isVisible && model.shownChat == chat }
 
+    /// Brings the window forward. One id opens that item, several (or `chat`) open their chat.
     func show(select ids: [String], chat: Bool = false) {
-        if chat || ids.count > 1 {
-            if !ids.isEmpty { model.go(.session(ids)) }
-        } else if let id = ids.first {
-            model.go(.video(id))
-        }
+        model.apply(.show(select: ids, chat: chat))
+        bringForward()
+    }
+
+    /// A `nab://library` link: `?id=<entry>` opens an item, `?session=current` the open session's chat, a bare link
+    /// only brings the window forward.
+    func open(link url: URL) {
+        guard
+            let request = LibraryOpen.link(
+                url, currentSession: model.currentSessionIDs(), firstThread: model.firstThreadIDs())
+        else { return }
+        model.apply(request)
         bringForward()
     }
 
@@ -86,10 +95,19 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
         bringForward()
     }
 
-    /// Opens the chat page of the capture session that is open now, or the home page when there is none.
+    /// Opens the chat page of the capture session that is open now, or the first thread when there is none.
     func showCurrentSession() {
         let ids = model.currentSessionIDs()
-        model.go(ids.isEmpty ? .home : .session(ids))
+        model.apply(
+            ids.isEmpty
+                ? LibraryOpen(legacy: .home, firstThread: model.firstThreadIDs()) : .show(select: ids, chat: true))
+        bringForward()
+    }
+
+    /// "All ›" in the menu panel's Answers cell: the thread list filtered to chats with answers.
+    func showAnswers() {
+        model.filter = .answers
+        UIProbe.log("library filter=answers")
         bringForward()
     }
 
@@ -98,20 +116,70 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
         bringForward()
     }
 
+    // MARK: Library menu
+
+    /// Whether a Library menu item is on: the window must be the one in front, and the command must have something to
+    /// act on.
+    func canPerform(_ command: LibraryCommand) -> Bool {
+        guard window.isKeyWindow else { return false }
+        // ⌘⌫ belongs to the text field while one is being edited.
+        if command == .remove, window.firstResponder is NSText { return false }
+        return model.canPerform(command)
+    }
+
+    func perform(_ command: LibraryCommand) {
+        guard window.isKeyWindow else { return }
+        UIProbe.log("command=\(command.name)")
+        model.perform(command)
+    }
+
     #if DEBUG
-        /// `NAB_OPEN`'s `lib:<name>` steps: `jump:<seconds>` scrolls the open video's transcript to that moment.
+        /// `NAB_OPEN`'s `lib:<name>` steps. `jump:<seconds>` scrolls the open video's transcript to that moment;
+        /// `select:<id>` picks a row as a click does (a row id or an item id); `multi:<id>,<id>` picks several as ⌘-clicks
+        /// do; `move:down|up|shiftdown|shiftup` is an arrow key; `return` is ↩; `cmd:<name>` is a Library menu command;
+        /// `size:<w>x<h>` sets the content size of the window; `palette:<key>` drives the ⌘K palette.
         func simulate(_ name: String) {
-            if name.hasPrefix("palette:") {
+            let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
+            let argument = parts.count > 1 ? parts[1] : ""
+            switch parts.first ?? "" {
+            case "jump":
+                if let seconds = Double(argument), case .thread(let ids) = model.route, let id = ids.first {
+                    model.jump(to: id, at: seconds)
+                } else {
+                    UIProbe.log("hook unknown=lib:\(name)")
+                }
+            case "select": model.simulateSelect(argument)
+            case "multi": model.simulateMulti(argument.split(separator: ",").map(String.init))
+            case "move":
+                switch argument {
+                case "down": model.move(by: 1)
+                case "up": model.move(by: -1)
+                case "shiftdown": model.move(by: 1, extend: true)
+                case "shiftup": model.move(by: -1, extend: true)
+                default: UIProbe.log("hook unknown=lib:\(name)")
+                }
+            case "return": model.beginAsking()
+            case "cmd":
+                if let command = LibraryCommand.allCases.first(where: { $0.name == argument }) {
+                    UIProbe.log("command=\(command.name)")
+                    model.perform(command)
+                } else {
+                    UIProbe.log("hook unknown=lib:\(name)")
+                }
+            case "size":
+                let sides = argument.split(separator: "x").compactMap { Double($0) }
+                guard sides.count == 2 else { return UIProbe.log("hook unknown=lib:\(name)") }
+                let top = window.frame.maxY
+                window.setContentSize(NSSize(width: sides[0], height: sides[1]))
+                var frame = window.frame
+                frame.origin.y = top - frame.height
+                window.setFrame(frame, display: true)
+                reportSize()
+            case "palette":
                 // The ⌘K palette's keys without a keyboard: `palette:select:<n>`, `palette:showall:<group>`,
                 // `palette:return`, `palette:cmdreturn`.
-                NotificationCenter.default.post(
-                    name: SearchPalette.probeNotice, object: String(name.dropFirst("palette:".count)))
-            } else if name.hasPrefix("jump:"), let seconds = Double(name.dropFirst("jump:".count)),
-                case .video(let id) = model.route
-            {
-                model.jump(to: id, at: seconds)
-            } else {
-                UIProbe.log("hook unknown=lib:\(name)")
+                NotificationCenter.default.post(name: SearchPalette.probeNotice, object: argument)
+            default: UIProbe.log("hook unknown=lib:\(name)")
             }
         }
     #endif
@@ -124,6 +192,18 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
         window.orderFrontRegardless()
         NSApp.activate()
     }
+
+    /// `window size=<w>x<h>` (the content area, in points) whenever it changes.
+    private func reportSize() {
+        let size = window.contentLayoutRect.size
+        UIProbe.state("window", " size=\(Int(size.width.rounded()))x\(Int(size.height.rounded()))")
+    }
+
+    func windowDidResize(_ notification: Notification) { reportSize() }
+
+    func windowDidEnterFullScreen(_ notification: Notification) { UIProbe.log("window fullscreen=true") }
+
+    func windowDidExitFullScreen(_ notification: Notification) { UIProbe.log("window fullscreen=false") }
 
     func windowWillClose(_ notification: Notification) {
         DockPresence.update(closing: window)
@@ -141,30 +221,112 @@ enum DockPresence {
     }
 }
 
+/// What the Library menu does (T4.5). The menu is built from this list, so the window has one place that names its
+/// actions and their keys.
+enum LibraryCommand: Int, CaseIterable {
+    case ask, copyContext, showTranscript, find, remove, back, forward, toggleSidebar, search
+
+    var title: String {
+        switch self {
+        case .ask: "Ask"
+        case .copyContext: "Copy Context"
+        case .showTranscript: "Show Transcript"
+        case .find: "Find"
+        case .remove: "Remove"
+        case .back: "Back"
+        case .forward: "Forward"
+        case .toggleSidebar: "Toggle Sidebar"
+        case .search: "Search"
+        }
+    }
+
+    /// The name a debug hook and the log use.
+    var name: String {
+        switch self {
+        case .ask: "ask"
+        case .copyContext: "copy"
+        case .showTranscript: "transcript"
+        case .find: "find"
+        case .remove: "remove"
+        case .back: "back"
+        case .forward: "forward"
+        case .toggleSidebar: "sidebar"
+        case .search: "search"
+        }
+    }
+
+    var key: String {
+        switch self {
+        case .ask: "j"
+        case .copyContext: "c"
+        case .showTranscript: "t"
+        case .find: "f"
+        case .remove: "\u{8}"
+        case .back: "["
+        case .forward: "]"
+        case .toggleSidebar: "s"
+        case .search: "k"
+        }
+    }
+
+    var modifiers: NSEvent.ModifierFlags {
+        switch self {
+        case .copyContext: [.command, .shift]
+        case .toggleSidebar: [.command, .control]
+        default: .command
+        }
+    }
+
+    /// "Ask ⌘J", for the log.
+    var label: String {
+        var symbols = ""
+        if modifiers.contains(.control) { symbols += "⌃" }
+        if modifiers.contains(.option) { symbols += "⌥" }
+        if modifiers.contains(.shift) { symbols += "⇧" }
+        if modifiers.contains(.command) { symbols += "⌘" }
+        return "\(title) \(symbols)\(key == "\u{8}" ? "⌫" : key.uppercased())"
+    }
+}
+
 @MainActor
 @Observable
 final class LibraryModel {
     let center: CaptureCenter
     let assistant: Assistant
 
-    enum Route: Hashable {
-        case home
-        case session([String])
-        case video(String)
-        case settings
-        case welcome
-    }
-
-    private(set) var route = Route.home {
+    /// `.thread([])` is "nothing chosen yet": the first thread of the list takes its place once there is one.
+    private(set) var route = Route.thread([]) {
         // A page that shows a chat shows its answer: it is seen (T2.2).
         didSet { if let chat = shownChat { assistant.markSeen(chat) } }
     }
+    /// How the page was asked to open (T4.1). Not part of the route; a page that opens on the answer reads it once.
+    private(set) var openFocus: ThreadFocus?
+    /// Whether a chat page that opens takes the keyboard for its composer. A row picked in the sidebar leaves the
+    /// keyboard with the sidebar, so the arrow keys keep walking the list.
+    private(set) var composerOnOpen = true
+    /// Each count asks the page that listens to act: ↩ and ⌘J focus the composer, ⌘F finds in the transcript, ⌘T opens
+    /// or closes the transcript drawer.
+    var composerToken = 0
+    var findRequest = 0
+    var transcriptRequest = 0
     /// The welcome's current step, kept here so a trip to Settings and back lands on the same step.
     var welcomeStep = 0
     private(set) var backStack: [Route] = []
     private(set) var forwardStack: [Route] = []
     /// The ⌘K palette's text; nil while the palette is closed.
     var searchQuery: String?
+
+    // The sidebar.
+    var filter = ThreadFilter.all
+    private(set) var selection = ThreadSelection()
+    /// The row the arrow keys move from.
+    private(set) var cursor: String?
+    /// Sessions whose open or closed state the person flipped (`ThreadNavigation.isExpanded`).
+    var flipped: Set<String> = []
+    var sidebarWanted = true
+    /// A transcript drawer is open on the page; set by the page.
+    var drawerOpen = false
+    var windowWidth = Double(LibraryMetrics.defaultWidth)
 
     /// A transcript moment to scroll to; `token` makes a repeated click scroll again.
     struct Focus: Equatable {
@@ -181,45 +343,108 @@ final class LibraryModel {
         self.assistant = assistant
     }
 
-    func go(_ route: Route) {
-        guard route != self.route else { return }
-        backStack.append(self.route)
-        forwardStack.removeAll()
-        self.route = route
+    // MARK: Opening
+
+    /// Opens `next`, keeping where it came from for Back. The same route again changes nothing, except that a new
+    /// focus changes how its page opens.
+    func open(_ next: Route, focus: ThreadFocus? = nil, composer: Bool = true, keepSelection: Bool = false) {
+        let moved = next != route
+        guard moved || (focus != nil && focus != openFocus) else { return }
+        if moved {
+            if route != .thread([]) { backStack.append(route) }
+            forwardStack.removeAll()
+            route = next
+        }
+        arrive(focus: focus, composer: composer, keepSelection: keepSelection)
+    }
+
+    /// Takes the place of the current route without a step in the history: the first thread when none is chosen, the
+    /// neighbor of a removed one.
+    private func replace(_ next: Route) {
+        guard next != route else { return }
+        route = next
+        arrive(focus: nil, composer: false, keepSelection: false)
+    }
+
+    private func arrive(focus: ThreadFocus?, composer: Bool, keepSelection: Bool) {
+        openFocus = focus
+        composerOnOpen = composer
         // A page reads `focus` when it appears, so a moment from an earlier visit must not scroll the next one.
-        focus = nil
-        UIProbe.log("route=\(route)")
+        self.focus = nil
+        if !keepSelection {
+            selection = ThreadSelection()
+            cursor = nil
+        }
+        logRoute()
+    }
+
+    private func logRoute() {
+        func ids(_ ids: [String]) -> String { ids.joined(separator: ",") }
+        let route =
+            switch route {
+            case .thread(let list): "thread(\(ids(list)))"
+            case .selection(let list): "selection(\(ids(list)))"
+            case .settings: "settings"
+            case .welcome: "welcome"
+            }
+        let focus =
+            switch openFocus {
+            case nil: "none"
+            case .answer: "answer"
+            case .transcript(let at): at.map { "transcript@\($0)" } ?? "transcript"
+            }
+        UIProbe.log("route=\(route) focus=\(focus)")
+    }
+
+    /// Opens what a request asks for; a request without a route only brings the window forward.
+    func apply(_ request: LibraryOpen) {
+        guard let route = request.route else { return }
+        searchQuery = nil
+        open(route, focus: request.focus)
+    }
+
+    /// The routes before the single timeline, for the pages that still name them.
+    func go(_ legacy: LegacyRoute) {
+        if case .session(let ids) = legacy {
+            // A session page is the chat page.
+            guard !ids.isEmpty else { return }
+            return open(.thread(ids), focus: .answer)
+        }
+        apply(LibraryOpen(legacy: legacy, firstThread: firstThreadIDs()))
     }
 
     /// The chat the current page shows, if it shows one.
     var shownChat: String? {
-        switch route {
-        case .session(let ids): Conversation.id(for: ids)
-        case .video(let id): Conversation.id(for: [id])
-        default: nil
-        }
+        if case .thread(let ids) = route, !ids.isEmpty { return Conversation.id(for: ids) }
+        return nil
+    }
+
+    /// Whether the right pane shows the chat of the thread (several items always do; one item does when it was asked
+    /// to open on its answer).
+    var showsChat: Bool {
+        guard case .thread(let ids) = route, !ids.isEmpty else { return false }
+        return ids.count > 1 || openFocus == .answer
     }
 
     func goBack() {
         guard let previous = backStack.popLast() else { return }
         forwardStack.append(route)
         route = previous
-        UIProbe.log("route=\(route)")
+        arrive(focus: nil, composer: false, keepSelection: false)
     }
 
     func goForward() {
         guard let next = forwardStack.popLast() else { return }
         backStack.append(route)
         route = next
-        UIProbe.log("route=\(route)")
+        arrive(focus: nil, composer: false, keepSelection: false)
     }
 
-    /// The videos the current page is about.
+    /// The items the current page is about.
     var currentIDs: [String] {
         switch route {
-        case .session(let ids): ids
-        case .video(let id): [id]
-        case .home, .settings, .welcome: []
+        case .thread(let ids), .selection(let ids): ids
+        case .settings, .welcome: []
         }
     }
 
@@ -237,10 +462,7 @@ final class LibraryModel {
             let video = center.entry(id)
         else { return }
         if NSEvent.modifierFlags.contains(.command) {
-            switch route {
-            case .session, .video: jump(to: id, at: citation.seconds)
-            case .home, .settings, .welcome: open(video, at: citation.seconds)
-            }
+            if case .thread = route { jump(to: id, at: citation.seconds) } else { open(video, at: citation.seconds) }
         } else {
             PlaybackRouter.shared.play(entryID: id, at: citation.seconds)
         }
@@ -258,14 +480,14 @@ final class LibraryModel {
     func ask(about ids: [String]) {
         guard !ids.isEmpty else { return }
         searchQuery = nil
-        go(.session(ids))
+        open(.thread(ids), focus: .answer)
     }
 
     /// The "Summarize" buttons: opens the chat and summarizes it unless that chat already started.
     func summarize(about ids: [String]) {
         guard !ids.isEmpty else { return }
         searchQuery = nil
-        go(.session(ids))
+        open(.thread(ids), focus: .answer)
         Task { await assistant.summarizeIfNew(ids) }
     }
 
@@ -278,27 +500,37 @@ final class LibraryModel {
     /// Opens a video's page with its transcript scrolled to `seconds`.
     func open(_ entry: Entry, at seconds: TimeInterval) {
         searchQuery = nil
-        go(.video(entry.id))
+        open(.thread([entry.id]), focus: .transcript(at: seconds))
         jump(to: entry.id, at: seconds)
     }
 
-    /// Opens a chat about the current video (or the open session from the home page) and summarizes it
+    /// Opens a chat about the current video (or the open session when no page is open) and summarizes it
     /// unless that chat already started.
     func summarize() {
         let fromSession = currentIDs.isEmpty
         let ids = fromSession ? center.sessionSummaryIDs() : currentIDs
         guard !ids.isEmpty else { return }
-        go(.session(ids))
+        open(.thread(ids), focus: .answer)
         Task { await assistant.summarizeIfNew(ids) }
         if fromSession { center.consumeSession() }
     }
 
-    /// ⌘J: ask AI about the current page.
+    /// ⌘J: ask AI about the current page; on its chat page the composer takes the keyboard.
     func askAboutPage() {
-        if case .session = route { return }
         let ids = currentIDs.isEmpty ? center.sessionSummaryIDs() : currentIDs
         guard !ids.isEmpty else { return }
-        go(.session(ids))
+        if case .thread(let current) = route, current == ids, showsChat {
+            composerToken += 1
+            return
+        }
+        searchQuery = nil
+        open(.thread(ids), focus: .answer)
+    }
+
+    /// ↩ on the sidebar: the page of the thread opens on its answer with the composer ready.
+    func beginAsking() {
+        guard case .thread(let ids) = route, !ids.isEmpty else { return askAboutPage() }
+        if showsChat { composerToken += 1 } else { open(route, focus: .answer, composer: true) }
     }
 
     var pageCaptures: [Capture] {
@@ -306,7 +538,7 @@ final class LibraryModel {
         return ids.compactMap { center.entry($0)?.capture }
     }
 
-    /// ⇧⌘C: copies the current page's items, or the open session from the home page.
+    /// ⇧⌘C: copies the current page's items, or the open session when no page is open.
     func copyPage() {
         copy(currentIDs.isEmpty ? center.sessionSummaryIDs() : currentIDs)
     }
@@ -322,26 +554,207 @@ final class LibraryModel {
 
     func export() { Exporter.save(pageCaptures) }
 
-    func remove(_ entry: Entry) {
-        center.remove([entry.id])
-        if route == .video(entry.id) { go(.home) }
-    }
-
     func open(_ entry: Entry) {
         searchQuery = nil
-        go(.video(entry.id))
+        open(.thread([entry.id]))
     }
 
-    /// Title of the current page for the breadcrumb.
-    var pageTitle: String {
+    // MARK: Sidebar
+
+    /// The timeline as the sidebar lists it.
+    func sections(filter: ThreadFilter? = nil) -> [DaySection] {
+        ThreadList.rows(
+            entries: center.entries, sessions: SessionGrouping.groups(center.entries), chats: assistant.conversations,
+            filter: filter ?? self.filter, openSessionID: center.sessionID)
+    }
+
+    /// Every row on screen, top to bottom.
+    var visibleRows: [ThreadRow] { ThreadNavigation.visible(sections(), flipped: flipped) }
+
+    /// The items of the first thread of the list, nil while the library is empty.
+    func firstThreadIDs() -> [String]? { sections(filter: .all).first?.rows.first?.entryIDs }
+
+    /// Changes whenever an item comes or goes, so the window can look again at what it shows.
+    var entriesStamp: Int {
+        var hasher = Hasher()
+        for entry in center.entries { hasher.combine(entry.id) }
+        return hasher.finalize()
+    }
+
+    /// Keeps the right pane on something that exists: no thread chosen yet, or one whose items are gone, becomes the
+    /// first thread of the list.
+    func reconcile() {
+        let ids: [String]
         switch route {
-        case .home: "Library"
-        case .session(let ids):
-            Set(ids) == Set(center.session.filter { $0.capture != nil }.map(\.id)) ? "This session" : "Chat"
-        case .video(let id): center.entry(id)?.title ?? "Item"
-        case .settings: "Settings"
-        case .welcome: "Welcome"
+        case .thread(let list), .selection(let list): ids = list
+        case .settings, .welcome: return
         }
+        if !ids.isEmpty, ids.allSatisfy({ center.entry($0) != nil }) { return }
+        guard let first = firstThreadIDs() else { return }
+        replace(.thread(first))
+    }
+
+    /// The rows the list marks: what was picked in it, else the row of the open thread.
+    func marked(in rows: [ThreadRow]) -> [String] {
+        selection.ids.isEmpty ? ThreadSelection.marked(by: route, rows: rows) : selection.ids
+    }
+
+    /// A click on a row (⌘-click and ⇧-click pick several).
+    func select(_ rowID: String, _ gesture: SelectionGesture = .replace) {
+        let rows = visibleRows
+        guard rows.contains(where: { $0.id == rowID }) else { return }
+        if selection.ids.isEmpty {
+            // A thread opened from elsewhere is the selection a ⌘-click or ⇧-click builds on.
+            selection = ThreadSelection(ids: marked(in: rows), anchor: marked(in: rows).first)
+        }
+        selection.apply(gesture, to: rowID, order: rows.map(\.id))
+        cursor = rowID
+        commitSelection(rows)
+    }
+
+    private func commitSelection(_ rows: [ThreadRow]) {
+        guard let next = selection.route(rows: rows) else { return }
+        searchQuery = nil
+        open(next, composer: false, keepSelection: true)
+        let named = rows.filter { selection.ids.contains($0.id) }.map { $0.entryIDs.joined(separator: "+") }
+        UIProbe.log("select rows=[\(named.joined(separator: ", "))]")
+    }
+
+    /// An arrow key: one row up or down; with ⇧ the selection grows to it.
+    func move(by delta: Int, extend: Bool = false) {
+        let rows = visibleRows
+        let order = rows.map(\.id)
+        let from = cursor ?? marked(in: rows).first
+        guard let next = ThreadNavigation.step(from: from, by: delta, in: order) else { return }
+        select(next, extend ? .extend : .replace)
+    }
+
+    /// → opens the session under the cursor, ← closes it.
+    func expand(_ open: Bool) {
+        let rows = visibleRows
+        guard let id = cursor ?? marked(in: rows).first, let row = rows.first(where: { $0.id == id }),
+            case .session = row.kind, ThreadNavigation.isExpanded(row, flipped: flipped) != open
+        else { return }
+        flip(row)
+    }
+
+    /// Opens or closes a session row.
+    func flip(_ row: ThreadRow) {
+        if flipped.contains(row.id) { flipped.remove(row.id) } else { flipped.insert(row.id) }
+    }
+
+    #if DEBUG
+        /// `lib:select:<id>`: the row with that id, or the one whose only item that is; else the thread of that item.
+        func simulateSelect(_ id: String) {
+            let rows = visibleRows
+            if let row = rows.first(where: { $0.id == id || $0.entryIDs == [id] }) {
+                select(row.id)
+            } else {
+                open(.thread([id]), composer: false)
+            }
+        }
+
+        /// `lib:multi:<id>,<id>`: the first row, then the others added as ⌘-clicks do.
+        func simulateMulti(_ ids: [String]) {
+            let rows = visibleRows
+            let picked = ids.compactMap { id in rows.first { $0.id == id || $0.entryIDs == [id] }?.id }
+            guard let first = picked.first else { return UIProbe.log("hook unknown=lib:multi:\(ids)") }
+            select(first)
+            for id in picked.dropFirst() { select(id, .toggle) }
+        }
+    #endif
+
+    // MARK: Removing
+
+    func remove(_ entry: Entry) { remove(entries: [entry.id], rows: []) }
+
+    /// The rows an action on `row` covers: the whole selection when `row` is part of it, else just the row.
+    func targets(for row: ThreadRow) -> [ThreadRow] {
+        let rows = visibleRows
+        let picked = marked(in: rows)
+        guard picked.count > 1, picked.contains(row.id) else { return [row] }
+        return rows.filter { picked.contains($0.id) }
+    }
+
+    /// ⌘⌫ and Remove from Library: the selected rows' items leave the library and the neighbor row opens. More than
+    /// one item asks first.
+    func remove(rows: [ThreadRow]) {
+        var seen: Set<String> = []
+        remove(entries: rows.flatMap(\.entryIDs).filter { seen.insert($0).inserted }, rows: rows)
+    }
+
+    private func remove(entries ids: [String], rows: [ThreadRow]) {
+        guard !ids.isEmpty else { return }
+        if ids.count > 1, !confirmRemoval(of: ids.count) { return }
+        let visible = visibleRows
+        let gone = Set(rows.flatMap { [$0.id] + $0.children.map(\.id) })
+        let next = ThreadNavigation.neighbor(afterRemoving: gone, in: visible.map(\.id))
+            .flatMap { id in visible.first { $0.id == id } }
+        let removed = Set(ids)
+        center.remove(removed)
+        backStack.removeAll { Self.refers(to: removed, $0) }
+        forwardStack.removeAll { Self.refers(to: removed, $0) }
+        if let next {
+            let keep = next.entryIDs.filter { !removed.contains($0) }
+            if !keep.isEmpty { return replace(.thread(keep)) }
+        }
+        if case .thread(let current) = route, current.contains(where: removed.contains) { route = .thread([]) }
+        reconcile()
+    }
+
+    private static func refers(to removed: Set<String>, _ route: Route) -> Bool {
+        switch route {
+        case .thread(let ids), .selection(let ids): ids.contains(where: removed.contains)
+        case .settings, .welcome: false
+        }
+    }
+
+    private func confirmRemoval(of count: Int) -> Bool {
+        #if DEBUG
+            if ProcessInfo.processInfo.environment["NAB_NO_QUIT_CONFIRM"] == "1" { return true }
+        #endif
+        let alert = NSAlert()
+        alert.messageText = "Remove \(count) items from the library?"
+        alert.informativeText = "Their chats go with them."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    // MARK: Library menu
+
+    func canPerform(_ command: LibraryCommand) -> Bool {
+        switch command {
+        case .ask, .copyContext: !currentIDs.isEmpty || !center.session.isEmpty
+        case .showTranscript, .find: !currentIDs.isEmpty
+        case .remove: !currentIDs.isEmpty && searchQuery == nil
+        case .back: !backStack.isEmpty
+        case .forward: !forwardStack.isEmpty
+        case .toggleSidebar, .search: true
+        }
+    }
+
+    func perform(_ command: LibraryCommand) {
+        switch command {
+        case .ask: askAboutPage()
+        case .copyContext: copyPage()
+        case .showTranscript: transcriptRequest += 1
+        case .find: findRequest += 1
+        case .remove: removeMarked()
+        case .back: goBack()
+        case .forward: goForward()
+        case .toggleSidebar: sidebarWanted.toggle()
+        case .search: searchQuery = ""
+        }
+    }
+
+    /// Removes the rows that are picked, else the row of the open thread.
+    func removeMarked() {
+        let rows = visibleRows
+        let ids = Set(marked(in: rows))
+        let picked = rows.filter { ids.contains($0.id) }
+        if !picked.isEmpty { return remove(rows: picked) }
+        remove(entries: currentIDs, rows: [])
     }
 }
 
@@ -349,9 +762,17 @@ struct LibraryView: View {
     @Bindable var model: LibraryModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var empty: Bool { model.center.entries.isEmpty }
+
+    private var sidebarShown: Bool {
+        !empty && model.route != .welcome
+            && LibraryLayout.sidebarShown(
+                wanted: model.sidebarWanted, width: model.windowWidth, drawerOpen: model.drawerOpen)
+    }
+
     var body: some View {
         ZStack {
-            page
+            shell
                 .padding(Space.s)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Scoped, so opening a result from the palette does not animate the page it opens.
@@ -364,54 +785,52 @@ struct LibraryView: View {
             }
         }
         .libraryGround()
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            model.windowWidth = Double($0)
+        }
+        .onChange(of: model.entriesStamp, initial: true) { model.reconcile() }
+        .onChange(of: sidebarShown, initial: true) { UIProbe.state("sidebar", " shown=\(sidebarShown)") }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        // The breadcrumb names the page; without this the window title "Nab" sits next to it on inner pages.
+        // The toolbar carries no title: the sidebar and the page say where you are.
         .toolbar(removing: .title)
         .toolbar { toolbar }
-        .background { hiddenShortcuts }
     }
 
-    /// One page at a time. The old page leaves at once and the new one fades in over the ground, so two
-    /// layouts never blend into each other.
-    @ViewBuilder private var page: some View {
-        switch model.route {
-        case .home:
-            HomePage(model: model).transition(.page)
-        case .session(let ids):
-            SessionPage(ids: ids, model: model).id(Conversation.id(for: ids)).transition(.page)
-        case .video(let id):
-            VideoPage(entryID: id, model: model).id(id).transition(.page)
-        case .settings:
-            SettingsView(
-                assistant: model.assistant, shortcutAvailable: model.center.shortcutAvailable
-            )
-            .transition(.page)
-        case .welcome:
+    /// The sidebar beside the page of the chosen thread; the whole window is the empty-library view, the welcome, or
+    /// (while the library has nothing) Settings.
+    @ViewBuilder private var shell: some View {
+        if model.route == .welcome {
             OnboardingView(model: model).transition(.page)
+        } else if empty, model.route != .settings {
+            EmptyLibraryPage(model: model)
+        } else {
+            HStack(spacing: Space.s) {
+                if sidebarShown { LibrarySidebar(model: model).transition(.opacity) }
+                LibraryDetail(model: model)
+            }
+            .animation(Motion.resolved(Motion.settle, reduceMotion: reduceMotion), value: sidebarShown)
         }
     }
 
     /// The same items on every page, each a fixed width, so nothing in the toolbar moves while you browse.
-    /// Actions that belong to one page live on that page.
+    /// Actions that belong to one page live on that page. The shortcuts live in the Library menu.
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
+            Button("Sidebar", systemImage: "sidebar.left") { model.perform(.toggleSidebar) }
+                .disabled(empty)
+                .help("Show or hide the sidebar (⌃⌘S)")
             Button("Back", systemImage: "chevron.left", action: model.goBack)
-                .keyboardShortcut("[", modifiers: .command)
                 .disabled(model.backStack.isEmpty)
                 .help("Back (⌘[)")
             Button("Forward", systemImage: "chevron.right", action: model.goForward)
-                .keyboardShortcut("]", modifiers: .command)
                 .disabled(model.forwardStack.isEmpty)
                 .help("Forward (⌘])")
         }
-        ToolbarItem(placement: .navigation) {
-            Breadcrumb(model: model)
-        }
-        .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .principal) {
             SearchTerm { model.searchQuery = "" }
                 .libraryCell()
-                .keyboardShortcut("k", modifiers: .command)
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .primaryAction) {
@@ -426,63 +845,6 @@ struct LibraryView: View {
                 .help("Settings (⌘,)")
         }
     }
-
-    /// Shortcuts whose button is not on screen for the current page.
-    @ViewBuilder private var hiddenShortcuts: some View {
-        ZStack {
-            Button("Ask AI", action: model.askAboutPage).keyboardShortcut("j", modifiers: .command)
-            if model.route != .home {
-                Button("Copy", action: model.copyPage).keyboardShortcut("c", modifiers: [.command, .shift])
-            }
-        }
-        .opacity(0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-/// Library › This session › Learn Python
-private struct Breadcrumb: View {
-    let model: LibraryModel
-
-    var body: some View {
-        HStack(spacing: Space.xs) {
-            if model.route == .home {
-                Text("Library").font(Typeface.rowTitle).foregroundStyle(Palette.ink)
-            } else {
-                crumb("Library") { model.go(.home) }
-                chevron
-                if case .video(let id) = model.route, inSession(id) {
-                    crumb("This session") { model.go(.session(model.currentSessionIDs())) }
-                    chevron
-                }
-                Text(model.pageTitle)
-                    .font(Typeface.rowTitle)
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-        }
-        .padding(.horizontal, Space.s)
-        // A fixed width keeps the search field and the buttons where they are on every page.
-        .frame(width: 300, height: 32, alignment: .leading)
-        .libraryCell()
-        .accessibilityElement(children: .contain)
-    }
-
-    private var chevron: some View {
-        Image(systemName: "chevron.right").font(Typeface.iconMicro).foregroundStyle(Palette.inkTertiary)
-    }
-
-    private func crumb(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.plain)
-            .font(Typeface.meta)
-            .foregroundStyle(Palette.inkTertiary)
-            .help("Go to \(title)")
-    }
-
-    private func inSession(_ id: String) -> Bool { model.center.session.contains { $0.id == id && $0.capture != nil } }
 }
 
 /// The context menu of a video, wherever it is listed.

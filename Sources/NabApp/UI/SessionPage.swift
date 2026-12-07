@@ -49,6 +49,19 @@ struct SessionPage: View {
             }
         }
         .clipShape(.rect)
+        .onChange(of: drawerID) { _, id in model.drawerOpen = id != nil }
+        .onDisappear { model.drawerOpen = false }
+        .onChange(of: model.transcriptRequest) {
+            // ⌘T: the first source's transcript, or close the drawer that is open.
+            if drawerID != nil {
+                closeDrawer()
+            } else if let first = orderedIDs.first {
+                withAnimation(drawerMotion) {
+                    drawerID = first
+                    drawerFocus = nil
+                }
+            }
+        }
         .onChange(of: model.focus, initial: true) { _, focus in
             guard let focus, orderedIDs.contains(focus.entryID) else { return }
             withAnimation(drawerMotion) {

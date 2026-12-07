@@ -34,7 +34,8 @@ struct ChatView: View {
         }
         .environment(\.openURL, OpenURLAction(handler: cite))
         .task(id: entryIDs) { await assistant.load(entryIDs) }
-        .onAppear { composing = true }
+        .onAppear { composing = model.composerOnOpen }
+        .onChange(of: model.composerToken) { composing = true }
     }
 
     /// Videos in the order the model numbers them.

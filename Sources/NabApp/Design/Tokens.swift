@@ -189,6 +189,27 @@ enum HintMetrics {
     static let capSpacing: CGFloat = 3
 }
 
+/// The library window: its sizes and the sidebar's geometry (T4.3, T4.5).
+enum LibraryMetrics {
+    static let minWidth: CGFloat = 1000
+    static let minHeight: CGFloat = 640
+    static let defaultWidth: CGFloat = 1240
+    static let defaultHeight: CGFloat = 800
+    static let sidebarWidth: CGFloat = 300
+    /// A row's thumbnail is 16:9 at this width (50 × 28).
+    static let rowThumbWidth: CGFloat = 50
+    /// A session's stack of up to three thumbnails: each one sits this far right of the one behind it.
+    static let stackOffset: CGFloat = 4
+    static let stackDepth = 3
+    /// Space between a row's thumbnail and its text, and inside the row.
+    static let rowGap: CGFloat = 10
+    static let rowPadding: CGFloat = 8
+    /// A child item under its session is indented by this much.
+    static let childIndent: CGFloat = 18
+    static let chipHeight: CGFloat = 26
+    static let chevronWidth: CGFloat = 14
+}
+
 /// Fixed geometry of the menu bar panel, so its height is known before SwiftUI lays it out and the
 /// window can grow downward in one step.
 enum PanelMetrics {

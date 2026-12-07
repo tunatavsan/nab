@@ -196,4 +196,166 @@ struct ThreadListTests {
             LibraryOpen.link(URL(string: "nab://library?session=current")!, currentSession: [], firstThread: ["z"])
                 == LibraryOpen(route: .thread(["z"])))
     }
+
+    // MARK: Selection, navigation and status
+
+    private func row(_ ids: [String], kind: ThreadRow.Kind = .item) -> ThreadRow {
+        ThreadRow(
+            id: Conversation.id(for: ids), entryIDs: ids, kind: kind, children: [], date: now, answers: 0)
+    }
+
+    @Test func aPlainClickSelectsOnlyThatRow() {
+        var selection = ThreadSelection()
+        let order = ["a", "b", "c"]
+        selection.apply(.replace, to: "b", order: order)
+        selection.apply(.toggle, to: "c", order: order)
+        selection.apply(.replace, to: "a", order: order)
+        #expect(selection.ids == ["a"])
+        #expect(selection.anchor == "a")
+    }
+
+    @Test func aCommandClickAddsAndRemovesRowsKeepingListOrder() {
+        var selection = ThreadSelection()
+        let order = ["a", "b", "c", "d"]
+        selection.apply(.replace, to: "c", order: order)
+        selection.apply(.toggle, to: "a", order: order)
+        #expect(selection.ids == ["a", "c"])
+        selection.apply(.toggle, to: "c", order: order)
+        #expect(selection.ids == ["a"])
+        selection.apply(.toggle, to: "a", order: order)
+        #expect(selection.ids == ["a"])
+    }
+
+    @Test func aShiftClickSelectsTheRangeFromTheAnchorInBothDirections() {
+        var selection = ThreadSelection()
+        let order = ["a", "b", "c", "d", "e"]
+        selection.apply(.replace, to: "b", order: order)
+        selection.apply(.extend, to: "d", order: order)
+        #expect(selection.ids == ["b", "c", "d"])
+        selection.apply(.extend, to: "a", order: order)
+        #expect(selection.ids == ["a", "b"])
+        #expect(selection.anchor == "b")
+    }
+
+    @Test func aShiftClickWithoutAnAnchorSelectsThatRow() {
+        var selection = ThreadSelection()
+        selection.apply(.extend, to: "c", order: ["a", "b", "c"])
+        #expect(selection.ids == ["c"])
+        selection.apply(.replace, to: "zzz", order: ["a", "b", "c"])
+        #expect(selection.ids == ["c"])
+    }
+
+    @Test func oneSelectedRowOpensItsThreadAndSeveralOpenTheirItems() {
+        let session = row(["a", "b"], kind: .session(open: false))
+        let rows = [session, row(["a"]), row(["b"]), row(["c"]), row(["d"])]
+        var selection = ThreadSelection()
+        let order = rows.map(\.id)
+        selection.apply(.replace, to: session.id, order: order)
+        #expect(selection.route(rows: rows) == .thread(["a", "b"]))
+        selection.apply(.toggle, to: row(["d"]).id, order: order)
+        #expect(selection.route(rows: rows) == .selection(["a", "b", "d"]))
+        selection.apply(.replace, to: row(["c"]).id, order: order)
+        selection.apply(.toggle, to: row(["d"]).id, order: order)
+        #expect(selection.route(rows: rows) == .selection(["c", "d"]))
+        #expect(ThreadSelection().route(rows: rows) == nil)
+    }
+
+    @Test func aSessionAndItsOwnItemTogetherAreOneThread() {
+        let session = row(["a", "b"], kind: .session(open: false))
+        let rows = [session, row(["a"]), row(["b"])]
+        var selection = ThreadSelection()
+        let order = rows.map(\.id)
+        selection.apply(.replace, to: session.id, order: order)
+        selection.apply(.toggle, to: row(["a"]).id, order: order)
+        #expect(selection.route(rows: rows) == .selection(["a", "b"]))
+        #expect(ThreadSelection(ids: [row(["a"]).id, row(["a"]).id]).route(rows: rows) == .thread(["a"]))
+    }
+
+    @Test func aRouteMarksTheRowOfItsThread() {
+        let session = row(["a", "b"], kind: .session(open: false))
+        let rows = [session, row(["a"]), row(["b"]), row(["c"])]
+        #expect(ThreadSelection.marked(by: .thread(["b", "a"]), rows: rows) == [session.id])
+        #expect(ThreadSelection.marked(by: .thread(["c"]), rows: rows) == [row(["c"]).id])
+        #expect(ThreadSelection.marked(by: .thread(["x", "y"]), rows: rows).isEmpty)
+        #expect(ThreadSelection.marked(by: .thread(["a", "b", "c"]), rows: rows).isEmpty)
+        #expect(
+            ThreadSelection.marked(by: .selection(["a", "c"]), rows: rows) == [row(["a"]).id, row(["c"]).id])
+        #expect(ThreadSelection.marked(by: .settings, rows: rows).isEmpty)
+    }
+
+    @Test func theOpenSessionShowsItsItemsUnlessClosedAndAnotherOnlyWhenOpened() {
+        let entries = [
+            entry("a", hoursAgo: 1, session: "s1"), entry("b", hoursAgo: 2, session: "s1"),
+            entry("c", hoursAgo: 30, session: "s2"), entry("d", hoursAgo: 31, session: "s2"),
+        ]
+        let sections = list(entries, open: "s1")
+        let open = sections[0].rows[0]
+        let other = sections[1].rows[0]
+        func ids(_ flipped: Set<String>) -> [String] {
+            ThreadNavigation.visible(sections, flipped: flipped).map(\.id)
+        }
+        #expect(ThreadNavigation.isExpanded(open, flipped: []))
+        #expect(!ThreadNavigation.isExpanded(other, flipped: []))
+        #expect(ids([]) == [open.id, "youtube:b", "youtube:a", other.id])
+        #expect(ids([open.id]) == [open.id, other.id])
+        #expect(ids([other.id]) == [open.id, "youtube:b", "youtube:a", other.id, "youtube:d", "youtube:c"])
+        #expect(!ThreadNavigation.isExpanded(row(["a"]), flipped: []))
+    }
+
+    @Test func anArrowKeyStepsOneRowAndStopsAtTheEnds() {
+        let order = ["a", "b", "c"]
+        #expect(ThreadNavigation.step(from: "a", by: 1, in: order) == "b")
+        #expect(ThreadNavigation.step(from: "b", by: -1, in: order) == "a")
+        #expect(ThreadNavigation.step(from: "c", by: 1, in: order) == "c")
+        #expect(ThreadNavigation.step(from: "a", by: -1, in: order) == "a")
+        #expect(ThreadNavigation.step(from: nil, by: 1, in: order) == "a")
+        #expect(ThreadNavigation.step(from: nil, by: -1, in: order) == "c")
+        #expect(ThreadNavigation.step(from: "gone", by: 1, in: order) == "a")
+        #expect(ThreadNavigation.step(from: "a", by: 1, in: []) == nil)
+    }
+
+    @Test func afterARemovalTheNextRowIsOpenedElseTheOneAbove() {
+        let order = ["a", "b", "c", "d"]
+        #expect(ThreadNavigation.neighbor(afterRemoving: ["b"], in: order) == "c")
+        #expect(ThreadNavigation.neighbor(afterRemoving: ["b", "c"], in: order) == "d")
+        #expect(ThreadNavigation.neighbor(afterRemoving: ["c", "d"], in: order) == "b")
+        #expect(ThreadNavigation.neighbor(afterRemoving: ["a", "b", "c", "d"], in: order) == nil)
+        #expect(ThreadNavigation.neighbor(afterRemoving: ["zzz"], in: order) == nil)
+    }
+
+    @Test func aRowSaysItsMostPressingStateFirst() {
+        func status(
+            reading: Int = 0, failed: Int = 0, writing: Bool = false, unseen: Bool = false, answers: Int = 0,
+            summary: Bool = false
+        ) -> ThreadStatus {
+            ThreadStatus.resolve(
+                reading: reading, failed: failed, writing: writing, unseen: unseen, answers: answers,
+                summaryOnly: summary)
+        }
+        #expect(status(reading: 1, failed: 1, writing: true, unseen: true, answers: 2) == .reading)
+        #expect(status(failed: 1, writing: true, unseen: true, answers: 2) == .failed(1))
+        #expect(status(writing: true, unseen: true, answers: 2) == .writing)
+        #expect(status(unseen: true, answers: 2) == .unseen)
+        #expect(status(answers: 2) == .answers(2, summary: false))
+        #expect(status() == .none)
+    }
+
+    @Test func statusLabelsNameTheStateInWords() {
+        #expect(ThreadStatus.reading.label == "Reading…")
+        #expect(ThreadStatus.failed(1).label == "Couldn't read")
+        #expect(ThreadStatus.failed(3).label == "3 couldn't be read")
+        #expect(ThreadStatus.writing.label == "Writing")
+        #expect(ThreadStatus.unseen.label == "New answer")
+        #expect(ThreadStatus.answers(1, summary: true).label == "Summary")
+        #expect(ThreadStatus.answers(1, summary: false).label == "1 answer")
+        #expect(ThreadStatus.answers(4, summary: true).label == "4 answers")
+        #expect(ThreadStatus.none.label == nil)
+    }
+
+    @Test func aDrawerInANarrowWindowTakesTheSidebarsRoom() {
+        #expect(LibraryLayout.sidebarShown(wanted: true, width: 1000, drawerOpen: false))
+        #expect(!LibraryLayout.sidebarShown(wanted: true, width: 1179, drawerOpen: true))
+        #expect(LibraryLayout.sidebarShown(wanted: true, width: 1180, drawerOpen: true))
+        #expect(!LibraryLayout.sidebarShown(wanted: false, width: 1600, drawerOpen: false))
+    }
 }

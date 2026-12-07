@@ -88,6 +88,7 @@ private struct VideoContent: View {
                 if highlighted == target { withAnimation(Motion.highlightFade) { highlighted = nil } }
             }
         }
+        .onChange(of: model.findRequest) { finding = true }
         .background {
             Button("Find in transcript") { finding = true }
                 .keyboardShortcut("f", modifiers: .command)
