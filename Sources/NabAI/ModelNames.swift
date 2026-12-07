@@ -21,9 +21,4 @@ public enum ModelNames {
         guard !words.isEmpty else { return id }
         return (words + (numbers.isEmpty ? [] : [numbers.joined(separator: ".")])).joined(separator: " ")
     }
-
-    /// The models the picker offers for a provider before a list arrives: the Claude families, or nothing.
-    public static func choices(for kind: ProviderKind) -> [String] {
-        kind.suggestedModels
-    }
 }

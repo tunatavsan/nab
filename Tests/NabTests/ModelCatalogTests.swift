@@ -122,4 +122,47 @@ struct ModelCatalogTests {
         #expect(ModelCatalog.migrated("claude-opus-4-1", kind: .claudeCLI) == nil)
         #expect(ModelCatalog.migrate(new) == new)
     }
+
+    @Test func openAIMenuLeavesOutModelsThatDoNotChat() {
+        let ids = ["gpt-4o", "text-embedding-3", "gpt-5", "gpt-4o-realtime-preview", "whisper-1", "gpt-4o-mini"]
+        let menu = ModelCatalog.menu(
+            kind: .openAI, models: ids.map { ModelInfo(id: $0) }, stored: "", lastResolved: [:])
+        #expect(menu.versions.map(\.id) == ["gpt-4o", "gpt-5", "gpt-4o-mini"])
+        #expect(menu.newest.isEmpty && menu.standard == nil)
+    }
+
+    @Test func aStoredValueIsTrimmedBeforeItPicksARow() {
+        let family = ModelCatalog.menu(kind: .claudeCLI, models: [], stored: " sonnet ", lastResolved: [:])
+        #expect(family.newest.first { $0.selected }?.id == "sonnet" && !family.other.selected)
+        let typed = ModelCatalog.menu(kind: .claudeCLI, models: [], stored: " my-model ", lastResolved: [:])
+        #expect(typed.other.selected && typed.other.id == "my-model" && typed.title == "my-model")
+        #expect(
+            ModelCatalog.menu(kind: .claudeCLI, models: [], stored: "", lastResolved: [:]).standard?.selected == true)
+    }
+
+    @Test func aProviderStartsFromItsOwnStoredModel() {
+        // The chooser starts from `models[kind] ?? defaultModel`, so a provider nobody chose a model for is on opus
+        // (Anthropic) or on nothing, never on another provider's value.
+        var settings = AISettings()
+        settings.models[.ollama] = "qwen3"
+        #expect((settings.models[.ollama] ?? ProviderKind.ollama.defaultModel) == "qwen3")
+        #expect((settings.models[.anthropic] ?? ProviderKind.anthropic.defaultModel) == "opus")
+        #expect((settings.models[.claudeCLI] ?? ProviderKind.claudeCLI.defaultModel).isEmpty)
+    }
+
+    @Test func aProviderIsSetUpWhenItCanAnswer() {
+        var settings = AISettings()
+        #expect(ModelCatalog.isSetUp(.claudeCLI, settings: settings, hasKey: false))
+        settings.commands[.codexCLI] = "  "
+        #expect(!ModelCatalog.isSetUp(.codexCLI, settings: settings, hasKey: false))
+        for kind in [ProviderKind.anthropic, .openAI, .openRouter] {
+            #expect(!ModelCatalog.isSetUp(kind, settings: settings, hasKey: false))
+            #expect(ModelCatalog.isSetUp(kind, settings: settings, hasKey: true))
+        }
+        #expect(ModelCatalog.isSetUp(.ollama, settings: settings, hasKey: false))
+        #expect(ModelCatalog.isSetUp(.lmStudio, settings: settings, hasKey: false))
+        #expect(!ModelCatalog.isSetUp(.custom, settings: settings, hasKey: true))
+        settings.baseURLs[.custom] = "http://localhost:8080/v1"
+        #expect(ModelCatalog.isSetUp(.custom, settings: settings, hasKey: false))
+    }
 }

@@ -46,8 +46,8 @@ struct CommandTests {
     @Test func choosingSonnetPutsItInTheSettingsAndTheCommand() async throws {
         var settings = AISettings()
         settings.kind = .claudeCLI
-        let sonnet = try #require(
-            ModelChoices.featured(for: .claudeCLI, available: []).first { $0.name == "Sonnet" })
+        let menu = ModelCatalog.menu(kind: .claudeCLI, models: [], stored: "", lastResolved: [:])
+        let sonnet = try #require(menu.newest.first { $0.title == "Sonnet" })
         settings.model = sonnet.id
         #expect(settings.models[.claudeCLI] == "sonnet")
         let stored = try JSONDecoder().decode(AISettings.self, from: JSONEncoder().encode(settings))

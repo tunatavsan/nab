@@ -11,12 +11,10 @@ struct SettingsAICard: View {
     @State private var keyKind = ProviderKind.claudeCLI
     @State private var keyError: String?
     @FocusState private var keyFocused: Bool
-    @State private var models: [String] = []
     @State private var test = TestState.idle
     @State private var statuses: [ProviderKind: ProviderStatus] = [:]
     @State private var showMore = false
     @State private var showAdvanced = false
-    @State private var typingModel = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum TestState: Equatable {
@@ -35,12 +33,11 @@ struct SettingsAICard: View {
             providerGroup
             if kind.isCLI { CLIGuide(kind: kind).padding(.horizontal, Space.l) }
             SettingsGroup {
-                modelRow
-                if modelIDVisible { modelIDRow }
-                if !kind.effortLevels.isEmpty { effortRow }
-                languageRow
                 if kind.usesKey { keyRow }
                 if kind == .custom { serverRow }
+                modelRow
+                if !kind.effortLevels.isEmpty { effortRow }
+                languageRow
                 testRow
                 advancedHeader
                 if showAdvanced { advanced }
@@ -62,14 +59,12 @@ struct SettingsAICard: View {
             key = assistant.key(for: new)
             keyError = nil
             test = .idle
-            typingModel = false
         }
         .onChange(of: assistant.settings.model) { _, _ in test = .idle }
         .onChange(of: keyFocused) { _, focused in
             if !focused { saveKey() }
         }
         .onDisappear { saveKey() }
-        .task(id: "\(kind.rawValue)|\(assistant.settings.baseURL)|\(key.count)") { await loadModels() }
         .task(id: probeID) { await probe() }
     }
 
@@ -96,7 +91,7 @@ struct SettingsAICard: View {
             assistant.settings.kind = provider
         } label: {
             HStack(spacing: Space.m) {
-                radio(on: on)
+                RadioMark(on: on)
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(provider.shortTitle).font(Typeface.body).foregroundStyle(Palette.ink)
                     Text(provider.blurb).font(Typeface.meta).foregroundStyle(Palette.inkTertiary).lineLimit(1)
@@ -114,13 +109,6 @@ struct SettingsAICard: View {
         .buttonStyle(SettingsRowStyle())
         .accessibilityLabel("\(provider.shortTitle), \(provider.blurb), \(status.label)")
         .accessibilityAddTraits(on ? [.isSelected] : [])
-    }
-
-    private func radio(on: Bool) -> some View {
-        Circle()
-            .strokeBorder(on ? Palette.accentInk : Palette.lineStrong, lineWidth: 1.5)
-            .frame(width: 16, height: 16)
-            .overlay { Circle().fill(on ? Palette.accentInk : .clear).frame(width: 6, height: 6) }
     }
 
     private var moreRow: some View {
@@ -191,69 +179,24 @@ struct SettingsAICard: View {
 
     // MARK: Model
 
-    private var choices: [ModelChoice] { ModelChoices.choices(for: kind, available: models) }
-
-    private var selection: ModelChoices.Selection {
-        ModelChoices.selection(model: assistant.settings.model, among: choices)
+    /// The model is chosen once the connection is ready (S-18): a provider that needs a key or an address waits for it.
+    private var connectionReady: Bool {
+        ModelCatalog.isSetUp(kind, settings: assistant.settings, hasKey: !assistant.key(for: kind).isEmpty)
     }
-
-    private var otherSelected: Bool {
-        if case .other = selection { return true }
-        return typingModel
-    }
-
-    private var modelIDVisible: Bool { otherSelected }
 
     private var modelRow: some View {
-        let list = choices
-        var current = "Other…"
-        if !typingModel {
-            switch selection {
-            case .choice(let id): current = list.first { $0.id == id }?.name ?? "Default"
-            case .other(let id): current = id.isEmpty ? "Other…" : ModelChoices.displayName(for: id)
+        VStack(alignment: .leading, spacing: Space.m) {
+            SettingsRowText(title: "Model") {
+                SettingsDetail(
+                    text: assistant.settings.commandIgnoresModel
+                        ? "Your custom command ignores the model."
+                        : connectionReady ? "" : "Set up the connection above to choose a model.")
             }
+            ModelPicker(
+                assistant: assistant, kind: kind, model: $assistant.settings.model, surface: .settings, style: .grid,
+                enabled: connectionReady)
         }
-        let others = models.filter { name in !list.contains { $0.id == name } }
-        return SettingsRow(
-            title: "Model",
-            detail: assistant.settings.commandIgnoresModel ? "Your custom command ignores the model." : nil
-        ) {
-            Menu {
-                ForEach(list) { choice in
-                    Button {
-                        typingModel = false
-                        assistant.settings.model = choice.id
-                    } label: {
-                        let title = "\(choice.name) · \(choice.note)"
-                        if !typingModel && selection == .choice(choice.id) {
-                            Label(title, systemImage: "checkmark")
-                        } else {
-                            Text(title)
-                        }
-                    }
-                }
-                if !others.isEmpty {
-                    Divider()
-                    Menu("More models") {
-                        ForEach(others, id: \.self) { name in
-                            Button(name) {
-                                typingModel = false
-                                assistant.settings.model = name
-                            }
-                        }
-                    }
-                }
-                if list.isEmpty, others.isEmpty { Text("No models listed") }
-                Divider()
-                Button("Other…") { typingModel = true }
-            } label: {
-                Text(current)
-            }
-            .controlSize(.regular)
-            .fixedSize()
-            .help("Choose from the models this provider offers, or type a model ID")
-            .accessibilityLabel("Model, \(current)")
-        }
+        .settingsRowFrame()
     }
 
     private var effortRow: some View {
@@ -275,20 +218,6 @@ struct SettingsAICard: View {
             .fixedSize()
             .help("How much the model thinks before it answers")
             .accessibilityLabel("Effort")
-        }
-    }
-
-    private var modelIDRow: some View {
-        SettingsRow(title: "Model ID") {
-            TextField(
-                "Model ID", text: $assistant.settings.model,
-                prompt: Text(kind == .ollama || kind == .lmStudio ? "Model name" : "Model ID")
-            )
-            .labelsHidden()
-            .font(Typeface.code)
-            .settingsField()
-            .frame(width: Self.fieldWidth)
-            .accessibilityLabel("Model ID")
         }
     }
 
@@ -418,26 +347,6 @@ struct SettingsAICard: View {
         }
     }
 
-    private func loadModels() async {
-        models = []
-        if kind == .claudeCLI {
-            models = ModelCatalog.seed
-            return
-        }
-        guard !kind.isCLI else { return }
-        let loading = kind
-        try? await Task.sleep(for: .milliseconds(400))
-        guard !Task.isCancelled else { return }
-        // The key being typed, before it is saved, so the list follows the field.
-        let client = AIClient(settings: assistant.settings, apiKey: kind.usesKey ? key : nil)
-        let list = (try? await client.models()) ?? kind.suggestedModels
-        guard !Task.isCancelled, loading == kind else { return }
-        models = list
-        if let first = ModelChoices.initialModel(for: kind, current: assistant.settings.model, available: list) {
-            assistant.settings.model = first
-        }
-    }
-
     /// Changes whenever something a status depends on changes.
     private var probeID: String {
         let probed = [ProviderKind.claudeCLI, .codexCLI, .ollama, .lmStudio]
@@ -496,7 +405,7 @@ struct SettingsAICard: View {
                     answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? .failed("Connected, but the model sent an empty answer.")
                     : .passed(
-                        "\(ModelChoices.displayName(for: model)) answered in \(seconds.formatted(.number.precision(.fractionLength(1)))) s"
+                        "\(ModelNames.display(model)) answered in \(seconds.formatted(.number.precision(.fractionLength(1)))) s"
                     )
             } catch {
                 test = .failed(error.localizedDescription)

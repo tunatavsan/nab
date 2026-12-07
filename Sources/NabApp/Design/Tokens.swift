@@ -210,3 +210,13 @@ enum PanelMetrics {
         ring * 2 + sessionHeight(rows: rows) + gap + actionsHeight + gap + menuHeight(earlier: earlier)
     }
 }
+
+/// The model picker's card grid and its version list.
+enum PickerMetrics {
+    static let popoverWidth: CGFloat = 320
+    static let cardMinWidth: CGFloat = 150
+    static let cardHeight: CGFloat = 36
+    static let listMaxHeight: CGFloat = 280
+    /// A picker whose provider cannot answer yet is drawn faded and takes no clicks.
+    static let unavailableOpacity: Double = 0.5
+}

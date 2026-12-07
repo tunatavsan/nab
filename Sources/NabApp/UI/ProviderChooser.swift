@@ -15,7 +15,6 @@ struct ProviderChooser: View {
     @State private var ready: Set<ProviderKind> = []
     @State private var detected = false
     @State private var selected: ProviderKind?
-    @State private var models: [String] = []
     @State private var model = ""
 
     init(onChosen: @escaping () -> Void, onLater: (() -> Void)? = nil, problem: String? = nil) {
@@ -54,7 +53,7 @@ struct ProviderChooser: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task { await detect() }
-        .task(id: selected) { await loadModels() }
+        .task(id: selected) { startModel() }
     }
 
     private func chip(_ kind: ProviderKind) -> some View {
@@ -94,20 +93,10 @@ struct ProviderChooser: View {
             )
             .font(Typeface.meta).foregroundStyle(Palette.inkSecondary)
         }
-        if ready.contains(kind), !kind.isCLI || !models.isEmpty {
-            modelMenu(kind)
-        }
-    }
-
-    private func modelMenu(_ kind: ProviderKind) -> some View {
-        let list = ModelChoices.choices(for: kind, available: models)
-        let all = list.map(\.id) + models.filter { id in !list.contains { $0.id == id } }
-        return HStack(spacing: Space.s) {
-            Text("Model").font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
-            MenuChip(title: model.isEmpty ? "Default" : ModelNames.display(model)) {
-                ForEach(all, id: \.self) { id in
-                    Button(id.isEmpty ? "Default" : ModelNames.display(id)) { model = id }
-                }
+        if ready.contains(kind), let assistant {
+            HStack(spacing: Space.s) {
+                Text("Model").font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
+                ModelPicker(assistant: assistant, kind: kind, model: $model, surface: .chooser, style: .menu)
             }
         }
     }
@@ -158,21 +147,12 @@ struct ProviderChooser: View {
         if selected == nil { selected = settings.kind }
     }
 
-    private func loadModels() async {
-        models = []
-        model = ""
-        guard let assistant, let kind = selected, !kind.isCLI || kind == .claudeCLI else { return }
-        if kind == .claudeCLI {
-            models = ModelCatalog.seed
+    /// Looking at a provider starts from the model saved for it, and writes nothing.
+    private func startModel() {
+        guard let assistant, let kind = selected else {
+            model = ""
             return
         }
-        var settings = AISettings()
-        settings.kind = kind
-        settings.baseURLs = assistant.settings.baseURLs
-        let client = AIClient(settings: settings, apiKey: kind.usesKey ? assistant.key(for: kind) : nil)
-        let list = (try? await client.models()) ?? kind.suggestedModels
-        guard !Task.isCancelled else { return }
-        models = list
-        model = ModelChoices.initialModel(for: kind, current: "", available: list) ?? list.first ?? ""
+        model = assistant.settings.models[kind] ?? kind.defaultModel
     }
 }

@@ -178,7 +178,8 @@ public enum ModelCatalog {
 
         var versions: [ModelMenuModel.Row] = []
         if !kind.isCLI {
-            let ordered = models.enumerated().sorted { a, b in
+            let chat = kind == .openAI ? models.filter { isOpenAIChatModel($0.id) } : models
+            let ordered = chat.enumerated().sorted { a, b in
                 switch (a.element.created, b.element.created) {
                 case (let x?, let y?) where x != y: x > y
                 default: a.offset < b.offset
@@ -206,6 +207,27 @@ public enum ModelCatalog {
         case .family(let name), .pinned(let name): label = listed[name]?.name ?? ModelNames.display(name)
         }
         return ModelMenuModel(newest: newest, versions: versions, standard: standard, other: other, title: label)
+    }
+
+    /// OpenAI lists everything it serves; only its chat models belong in a model menu.
+    static func isOpenAIChatModel(_ id: String) -> Bool {
+        guard id.hasPrefix("gpt-") else { return false }
+        let other = [
+            "audio", "realtime", "transcribe", "tts", "image", "search", "instruct", "embedding", "moderation",
+        ]
+        return !other.contains { id.contains($0) } && !id.contains(":")
+    }
+
+    /// Whether a provider can answer without a visit to Settings: a CLI has a command, a key provider has its key, a
+    /// custom server has an address (its key is optional), and the local servers have a default address.
+    public static func isSetUp(_ kind: ProviderKind, settings: AISettings, hasKey: Bool) -> Bool {
+        func filled(_ value: String?) -> Bool { !(value ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+        switch kind {
+        case .claudeCLI, .codexCLI: return filled(settings.commands[kind] ?? kind.defaultCommand)
+        case .anthropic, .openAI, .openRouter: return hasKey
+        case .custom: return filled(settings.baseURLs[kind] ?? kind.defaultBaseURL)
+        case .ollama, .lmStudio: return true
+        }
     }
 
     // MARK: Choosing by itself

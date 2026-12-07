@@ -357,40 +357,39 @@ struct MessageView: View {
     }
 }
 
-/// The model chip: models of the current provider, the provider itself, and a way into Settings.
+/// The model chip: the shared model picker, the provider, and a way into Settings.
 /// Also meant for the floating AI window.
 struct ModelMenu: View {
     @Bindable var assistant: Assistant
 
     var body: some View {
-        let kind = assistant.settings.kind
-        let choices = ModelNames.choices(for: kind)
-        MenuChip(title: title) {
-            if !choices.isEmpty {
-                Picker("Model", selection: $assistant.settings.model) {
-                    ForEach(choices, id: \.self) { Text(ModelNames.display($0)).tag($0) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-                Divider()
-            }
+        ModelPicker(
+            assistant: assistant, kind: assistant.settings.kind, model: $assistant.settings.model, surface: .chip,
+            style: .menu
+        ) {
             Menu("Provider") {
-                Picker("Provider", selection: $assistant.settings.kind) {
-                    ForEach(ProviderKind.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
+                ForEach(ProviderKind.allCases) { provider in providerItem(provider) }
             }
             Button("AI Settings…", action: assistant.openSettings)
         }
         .help("Model")
     }
 
-    private var title: String {
-        let settings = assistant.settings
-        let model = settings.model.trimmingCharacters(in: .whitespaces)
-        if model.isEmpty { return settings.kind.isCLI ? "Default model" : settings.kind.title }
-        return ModelNames.display(model)
+    /// A provider that is not set up says so and opens Settings; the active provider stays as it is.
+    private func providerItem(_ provider: ProviderKind) -> some View {
+        let ready = ModelCatalog.isSetUp(
+            provider, settings: assistant.settings,
+            hasKey: provider.usesKey && !assistant.key(for: provider).isEmpty)
+        return Button {
+            if ready { assistant.settings.kind = provider } else { assistant.openSettings() }
+        } label: {
+            let text = ready ? provider.shortTitle : "\(provider.shortTitle) · set up"
+            if provider == assistant.settings.kind {
+                Label(text, systemImage: "checkmark")
+            } else {
+                Text(text)
+            }
+        }
     }
 }
 
