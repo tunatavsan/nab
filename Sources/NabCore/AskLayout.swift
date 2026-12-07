@@ -156,6 +156,30 @@ public enum AskLayout {
         return 1
     }
 
+    // MARK: Header
+
+    /// What stands at the left of the header's first line, and whether the record chips take a second line (T8.7).
+    public struct HeaderRows: Equatable, Sendable {
+        public enum Lead: Equatable, Sendable {
+            /// The scope picker (Session / latest).
+            case picker
+            /// The record chips: the first line's left side is theirs, in the picker's place.
+            case chips
+            /// Nothing: no picker and no records.
+            case none
+        }
+        public let lead: Lead
+        /// The record chips on a line of their own under the first.
+        public let chipsOnSecondRow: Bool
+    }
+
+    /// Which lines the header shows. With the scope picker the chips go under it; without it (one record, or a chat
+    /// handed in from outside) the chips stand where the picker would, so there is no second line.
+    public static func headerRows(records: Int, pickerOffered: Bool) -> HeaderRows {
+        if pickerOffered { return HeaderRows(lead: .picker, chipsOnSecondRow: records > 0) }
+        return HeaderRows(lead: records > 0 ? .chips : .none, chipsOnSecondRow: false)
+    }
+
     // MARK: Place
 
     /// `rect` (in display coordinates: origin at the top left of the primary display, y down) in screen

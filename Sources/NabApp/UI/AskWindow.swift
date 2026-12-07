@@ -84,6 +84,13 @@ final class AskModel {
 enum AskMetrics {
     static let width: CGFloat = 700
     static let topOffset: CGFloat = 80
+    /// The gap between the ring and everything inside it.
+    static let ringGap = Space.s
+    /// One left and right edge for the record chip, the strip's text, the answer, the composer's text and the pin and
+    /// send buttons: this far from the ring (T8.7). Rows draw their own box `ringGap` in, so their content sits
+    /// `inset` inside the box.
+    static let edge = Space.l
+    static let inset = edge - ringGap
     /// What the "+N" badge of a one-line chip row takes.
     static let chipBadgeWidth: CGFloat = 40
     static let chipSpacing: CGFloat = 6
@@ -697,7 +704,7 @@ struct AskView: View {
                 chatIsEmpty: messages.isEmpty, scopePickerVisible: model.showsPicker, busy: busy,
                 hasRecords: !ids.isEmpty, hasAnswer: messages.contains { $0.role == .assistant && !$0.failed })
         }
-        .padding(8)
+        .padding(AskMetrics.ringGap)
         .frame(width: AskMetrics.width)
         .ring()
         .onGeometryChange(for: CGFloat.self) {
@@ -766,16 +773,19 @@ struct AskView: View {
     }
 
     private func header(_ ids: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let videos = ids.compactMap { center.entry($0) }
+        let rows = AskLayout.headerRows(records: videos.count, pickerOffered: model.showsPicker)
+        return VStack(alignment: .leading, spacing: 8) {
+            // One line: what leads (the picker or the record chip), then the chips and the pin on the right edge,
+            // all on one vertical centre. A narrow window puts the right-hand chips on a line of their own.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    scopePicker
-                    Spacer(minLength: 0)
+                HStack(alignment: .center, spacing: 8) {
+                    lead(rows.lead, videos: videos)
                     chips
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        scopePicker
+                        lead(rows.lead, videos: videos)
                         Spacer(minLength: 0)
                     }
                     HStack(spacing: 8) {
@@ -784,13 +794,24 @@ struct AskView: View {
                     }
                 }
             }
-            let videos = ids.compactMap { center.entry($0) }
-            if !videos.isEmpty { ChipRow(entries: videos) }
+            if rows.chipsOnSecondRow { ChipRow(entries: videos) }
         }
-        .padding(.init(top: 10, leading: 10, bottom: 12, trailing: 10))
+        .padding(.init(top: 10, leading: AskMetrics.inset, bottom: 12, trailing: AskMetrics.inset))
         .frame(maxWidth: .infinity, alignment: .leading)
         // The window is moved by its header, wherever nothing else is.
         .background(Color.clear.contentShape(.rect).gesture(WindowDragGesture()))
+    }
+
+    @ViewBuilder private func lead(_ lead: AskLayout.HeaderRows.Lead, videos: [Entry]) -> some View {
+        switch lead {
+        case .picker:
+            scopePicker
+            Spacer(minLength: 0)
+        case .chips:
+            ChipRow(entries: videos)
+        case .none:
+            Spacer(minLength: 0)
+        }
     }
 
     // MARK: Pending answers
@@ -809,10 +830,9 @@ struct AskView: View {
                 }
                 if strip.more > 0 {
                     Text("+\(strip.more)").font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
-                        .padding(.leading, Space.m)
+                        .padding(.leading, AskMetrics.inset)
                 }
             }
-            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -831,7 +851,7 @@ struct AskView: View {
                 answerContent(ids, messages: messages, streaming: streaming)
             }
             .scrollTargetLayout()
-            .padding(.horizontal, 18)
+            .padding(.horizontal, AskMetrics.inset)
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) {
@@ -1006,7 +1026,7 @@ struct AskView: View {
             }
             .padding(.bottom, 8)
         }
-        .padding(.leading, 16)
+        .padding(.leading, AskMetrics.inset)
         .padding(.trailing, 8)
         .frame(minHeight: 48)
         .background(Palette.raised, in: .rect(cornerRadius: Radius.cell, style: .continuous))
@@ -1092,7 +1112,7 @@ private struct StripLine: View {
                 Spacer(minLength: Space.s)
                 Keycap(shortcut)
             }
-            .padding(.horizontal, Space.m)
+            .padding(.horizontal, AskMetrics.inset)
             .frame(height: 28)
             .background(
                 hovering ? Palette.hover : Palette.raised, in: .rect(cornerRadius: Radius.row, style: .continuous)

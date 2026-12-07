@@ -255,8 +255,10 @@ sent when the item arrives; Stop gives it back to the field. Each chat keeps its
 
 The window shows the whole chat, opens at the start of the last question, follows a streaming answer only while the
 reader is at the bottom, and grows in steps up to a ceiling set by the screen (`AskLayout`). It opens on the screen of
-the app in front, or under the mouse, centred at the top; each showing starts there, and a drag by the header holds only until the window closes. A strip under the chat names
-other chats being written or unread.
+the app in front, or under the mouse, centred at the top; each showing starts there, and a drag by the header holds only until the window closes. The header's first
+line leads with the scope picker, or with the record chip when there is no picker (`AskLayout.headerRows`); the chips take
+a second line only under a picker. The chip, the strip's text, the answer, the field's text and the pin and send buttons
+share one edge, 16 pt from the ring. A strip under the chat names other chats being written or unread.
 
 A non-activating panel never makes Nab the active app, so the browser keeps its tab, but the main menu's Edit shortcuts
 do not reach the text field either. The controller installs a local `keyDown` monitor for the panel and routes keys

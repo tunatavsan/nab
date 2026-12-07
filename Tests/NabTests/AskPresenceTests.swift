@@ -266,6 +266,19 @@ import Testing
         #expect(AskLayout.defaultTopLeft(size: size, visible: other, topOffset: 80) == CGPoint(x: 1850, y: 720))
     }
 
+    @Test func theHeaderShowsTheRowsTheRecordsNeed() {
+        // One record, no picker: the chip leads the first line; there is no second line.
+        #expect(AskLayout.headerRows(records: 1, pickerOffered: false) == .init(lead: .chips, chipsOnSecondRow: false))
+        // A chat handed in from outside with several records and no picker: the chips lead as well.
+        #expect(AskLayout.headerRows(records: 3, pickerOffered: false) == .init(lead: .chips, chipsOnSecondRow: false))
+        // The picker leads and the chips go under it, for one record in scope or several.
+        #expect(AskLayout.headerRows(records: 1, pickerOffered: true) == .init(lead: .picker, chipsOnSecondRow: true))
+        #expect(AskLayout.headerRows(records: 4, pickerOffered: true) == .init(lead: .picker, chipsOnSecondRow: true))
+        // Nothing in scope: no chips, no second line.
+        #expect(AskLayout.headerRows(records: 0, pickerOffered: false) == .init(lead: .none, chipsOnSecondRow: false))
+        #expect(AskLayout.headerRows(records: 0, pickerOffered: true) == .init(lead: .picker, chipsOnSecondRow: false))
+    }
+
     @Test func theStripListsOtherChatsWritingFirstThenUnseen() {
         let strip = AskLayout.strip(writing: ["w1", "cur", "w2"], unseen: ["u1", "w1", "cur"], current: "cur")
         #expect(strip.rows == [.init(chat: "w1", kind: .writing), .init(chat: "w2", kind: .writing)])
