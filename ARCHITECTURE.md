@@ -143,9 +143,13 @@ see.
      to `PATH`, because an app opened from the Dock starts with the system path. Claude Code's `stream-json` output is
      parsed for token deltas. `CLIStatus` reads `--version`, `claude auth status` and `codex login status` for the
      setup guide in Settings; Nab never runs an install or sign-in command.
-3. Answers are written to the conversation about 30 times a second while they stream, and saved under
-   `~/Library/Application Support/Nab/Chats` when the turn ends. A finished summary of a single video is also stored
-   on its capture, so it travels with the video in copied context packs.
+3. Answers are written to the conversation about 30 times a second while they stream. The chat is saved under
+   `~/Library/Application Support/Nab/Chats` when the question is sent, every two seconds while the answer streams
+   (with its last message marked `stopped`, so an answer cut off by a quit or a crash opens as stopped) and when it
+   ends; saves and deletions run one after another. Quitting while an answer is written or a question is held asks
+   first. A finished summary of a single video is also stored on its capture, so it travels with the video in copied
+   context packs. `PackNumbering` numbers the pack in the chat's own order, so a record that cannot be read keeps its
+   number and a timecode never points at another video.
 4. `Citation.link` turns `[12:40]` and `[2 12:40]` in an answer into `nab-cite:` links, and every timecode click in the
    app, cited or not, goes to `PlaybackRouter.play(entryID:at:)` (see Playing a moment). ⌘-click opens the transcript
    at that moment instead. Links in an answer reach the app's own `OpenURLAction` whether the text is streaming or
@@ -154,11 +158,15 @@ see.
 ## Interface
 
 SwiftUI views live in AppKit windows and panels: the menu bar panel, the rack and the ask window are borderless
-`NSPanel`s, and the library is an `NSWindow` of one fixed size (1240 × 800 pt) that shows one page at a time under a
-toolbar that stays the same on every page; actions that belong to one page sit on that page. Colors, type, radii and motion come
-from `Sources/NabApp/Design`: `Tokens.swift` (palette, type, radii), `Motion.swift`, `Fonts.swift`, `Reveal.swift` and
-`FrameProbe.swift`. Views define no color, font or animation of their own, and keep only one-off layout numbers.
-Animations that loop or bounce stand still when Reduce Motion is on.
+`NSPanel`s, and the library is an `NSWindow` that resizes and goes full screen (at least 1000 × 640 pt, 1240 × 800 pt
+at first, its frame remembered), with the thread list in a sidebar beside the open thread. Colors, type, radii and
+motion come from `Sources/NabApp/Design`: `Tokens.swift` (palette, type, radii, metrics), `Motion.swift`, `Fonts.swift`,
+`Reveal.swift`, `FrameProbe.swift`, `HintRow.swift` and `ChipStyle.swift`. Views define no color, font or animation of
+their own, and keep only one-off layout numbers. Every surface (the panel, the ask window, the library, the palette)
+sits on one ground: glass tinted from `Palette.groundTint` over a near-opaque veil, with numbers from `GroundRecipe`
+(`NabCore`, tested for how dark and how bright it gets over white and black), so it keeps its colour over any desktop.
+Reduce Transparency is read in one place (`ReducedTransparency`). Animations that loop or bounce stand still when Reduce
+Motion is on.
 
 ### Playing a moment
 
@@ -177,32 +185,50 @@ setting; then the pinned player if it is open; then the library window, or a new
   with JavaScript, or reloads that same tab at `t=` when JavaScript from Apple Events is off, and opens a new tab only
   when there is none.
 
+Every timecode is a chip with one table of states (`ChipRules`: rest, hover, pressed, active; no lift or growth under
+Reduce Motion). In an answer it is a box drawn behind the time from the text's own layout, so the answer stays one
+selectable text; in the transcript, the chapters and the drawer it is a `TimecodeChip` button with a 28 pt target.
+
 ### Shortcuts
 
 `ShortcutMap` and `KeyCombo` (`NabCore/Shortcuts.swift`) hold the four global shortcuts as Carbon key codes and
 modifiers, with the defaults ⌃⌥N, ⌃⌥A, ⌃⌥S and ⌃⌥X when nothing is stored, and check a new combination before it is
 saved. `ShortcutStore` keeps them under the `shortcuts` key, registers them with `RegisterEventHotKey` and re-registers
-on every change. Every place that shows a shortcut draws it with `KeyCaps`.
+on every change. Every place that shows a shortcut draws it with `KeyCaps`. A row of hints is a `HintRow`: caps and
+labels share one centre line, the row never wraps, and when it is too narrow the least important hints go first
+(`HintFit`).
 
 ### Library routing
 
-`LibraryModel` (in `UI/Library.swift`) owns what the window shows. `Route` is `home`, `session([ids])`, `video(id)`,
-`settings` or `welcome`. `go(_:)` pushes the current route on `backStack` and clears `forwardStack`; `goBack` and `goForward` (⌘[,
-⌘]) walk them. `searchQuery` is the ⌘K palette's text, nil while it is closed. `focus` carries a transcript moment
-(entry id and seconds, with a token so a repeated click scrolls again) that a page scrolls to and lights.
+`LibraryModel` (in `UI/Library.swift`) owns what the window shows. `Route` (`NabCore/LibraryRoute.swift`) is
+`thread([ids])`, `selection([ids])`, `settings` or `welcome`; a thread is a set of items shown with its chat. A request
+to open may carry a `ThreadFocus` (`answer`, or `transcript(at:)`), used once. `LibraryOpen` maps the routes from
+before the sidebar and `nab://library` links onto threads. `open(_:focus:)` pushes the current route on `backStack` and
+clears `forwardStack`; `goBack` and `goForward` (⌘[, ⌘]) walk them. `searchQuery` is the ⌘K palette's text, nil while
+it is closed. `focus` carries a transcript moment that a page scrolls to and lights.
+
+`ThreadList` (`NabCore`) builds the sidebar: one row per thread (an item, a session, or a chat over items from several
+sessions), the open session first, then days newest first, filtered to everything, to answers or to one source.
+`ThreadSelection` turns ⌘- and ⇧-clicks and arrow keys into a selection; several selected rows route to `selection`.
+`ThreadModeRule` decides whether a thread opens on its answer, its transcript or its photos.
 
 | Page | File |
 | --- | --- |
-| Home: the open session, earlier sessions by day, their chats; `FirstRun.swift` while the library is empty | `Home.swift` |
-| Welcome: four steps on first launch, again from the menu bar icon's right-click menu | `Onboarding.swift` |
-| Session: sources, thread, composer and the transcript drawer | `SessionPage.swift`, `Chat.swift`, `TranscriptDrawer.swift` |
-| Video: cover, chapters, transcript with find and a timeline | `VideoPage.swift` |
-| Settings: AI, capture, shortcuts and prompts as grouped rows in one column | `SettingsView.swift`, `SettingsAICard.swift`, `SettingsRows.swift` |
-| ⌘K palette: videos, chats, transcript lines | `SearchPalette.swift` over `LibrarySearch` |
+| Sidebar: filters, day sections, sessions, each row's state; the Library menu's commands | `LibrarySidebar.swift`, `Library.swift` |
+| Thread: a header with the mode switch (Answer · Transcript · Photos); the answer with its sources and the transcript drawer, or the record itself | `ThreadPage.swift`, `Chat.swift`, `TranscriptDrawer.swift`, `VideoPage.swift` (`RecordBody`) |
+| Selection: what is selected, Ask about N, Copy context, Remove; the empty library | `LibraryShell.swift` |
+| Welcome: four steps on first launch, again from the menu bar icon's right-click menu; `FirstRun.swift` while the library is empty | `Onboarding.swift` |
+| Settings: AI, prompts, capture, downloads, general and shortcuts as grouped rows in one column | `SettingsView.swift`, `SettingsAICard.swift`, `SettingsRows.swift` |
+| ⌘K palette: items, chats (found by what their answers say), transcript lines | `SearchPalette.swift` over `LibrarySearch` |
 
-`Home` is grouped by `HomeLayout` and placed on a fixed column grid by `HomeGrid` (five columns for earlier days, four
-for the open session), find in a transcript by `TranscriptSearch`, and the text under a chat title by
-`ChatStamp`. Shared passage grouping lives in `TranscriptSupport.swift`.
+Find in a transcript is one field (`TranscriptFindField`) in the transcript column and the drawer, over
+`TranscriptSearch`; the text under a chat title comes from `ChatStamp`, and a chat's title and excerpt from `ChatPreview`.
+Shared passage grouping lives in `TranscriptSupport.swift`.
+
+Removing items and clearing a chat take effect on screen at once and on disk six seconds later (`PendingRemoval`); a
+toast at the foot of the library offers Undo until then, and closing the library or quitting finishes what still waits.
+A new save under the same id cancels the waiting removal. While the library is in front, a confirmation such as
+"Copied" shows inside it instead of in the rack (`FeedbackPlace`).
 
 ### The ask window
 
@@ -212,17 +238,30 @@ for the open session), find in a transcript by `TranscriptSearch`, and the text 
 nothing goes until the user asks or presses Summarize (⌘↩ or the button; `nab://ask?q=` only pre-fills the field). The
 **Summarize** buttons in the library are the exception: they send at once, and are named for it.
 
-⌃⌥S reads the front tab like ⌃⌥N does (`CaptureCenter.nabFrontTabForAsk`). A supported item is added to the session
-and the library, with no copy, and the window opens on that one item with the field focused. A question typed while it
-loads is kept and sent when it arrives. With no supported tab, or no permission, the window opens on the session or
-the latest item. A question about one item does not end the session; one about the whole session does. Streaming and
-saving stay in `Assistant`, so closing the window never stops an answer. The window is a `FloatingPanel`, placed by `placeTopCenter(offset:)` on the screen under the mouse.
+The window is either shown or hidden. `AskPresence` (`NabCore`) is a table of events (a click outside, Esc, a close
+command, the shortcut, an opening) and what each does; an answer being written changes none of them, and streaming and
+saving stay in `Assistant`, so closing the window never stops an answer. ⌃⌥S reads the front tab first
+(`AskScope.shortcutTarget`): a supported item is added to the session and the library, quietly when it is already
+there, and the window opens on it with the field focused. With no supported tab it opens the newest chat being written
+or holding an unread answer, and then the session. A question typed while an item loads is shown as "Waiting for …" and
+sent when the item arrives; Stop gives it back to the field. Each chat keeps its own draft.
+
+The window shows the whole chat, opens at the start of the last question, follows a streaming answer only while the
+reader is at the bottom, and grows in steps up to a ceiling set by the screen (`AskLayout`). It opens on the screen of
+the app in front, or under the mouse, and remembers where the user put it on each screen. A strip under the chat names
+other chats being written or unread.
 
 A non-activating panel never makes Nab the active app, so the browser keeps its tab, but the main menu's Edit shortcuts
 do not reach the text field either. The controller installs a local `keyDown` monitor for the panel and routes keys
-itself: Esc closes, ⇥ switches scope, ⌘O opens the chat in the library, ⌘C copies a selection or else the answer, and
-⌘V, ⌘X, ⌘A and ⌘Z go to the field. A mouse click outside the panel (global and local monitors) closes it, except a
-click in the mini player; following a timecode leaves it open.
+itself: Esc and ⌘W close, ⌘. stops the answer, ⇥ switches scope while the choice is offered, ⌘P pins the window, ⌘O
+opens the chat in the library, ⌘1 and ⌘2 open the chats in the strip, ⌘C copies a selection or else the last message on
+screen, and ⌘V, ⌘X, ⌘A and ⌘Z go to the field. A mouse click outside the panel (global and local monitors) closes it
+unless it is pinned, except a click in the mini player; following a timecode leaves it open.
+
+An answer that ends while its chat is not on screen is unread (`Assistant.unseen`). The rack shows a card for it (the
+first item's thumbnail, the title, "Answer ready" or "Couldn't answer"), the menu bar icon keeps a dot, and the menu bar
+panel's Answers cell lists the chats being written, then the unread ones, then the latest (`PanelLayout`), each one
+click, or ⌘1 to ⌘3, from its chat.
 
 ### Motion
 

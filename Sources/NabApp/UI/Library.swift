@@ -401,6 +401,14 @@ final class LibraryModel {
         arrive(focus: focus, composer: composer, keepSelection: keepSelection)
     }
 
+    /// Done or Skip on the welcome page: back to where it was opened from, else the first thread; with an empty library
+    /// the window shows its empty view again.
+    func leaveWelcome() {
+        guard route == .welcome else { return }
+        if !backStack.isEmpty { return goBack() }
+        replace(.thread(firstThreadIDs() ?? []))
+    }
+
     /// Takes the place of the current route without a step in the history: the first thread when none is chosen, the
     /// neighbor of a removed one.
     private func replace(_ next: Route) {

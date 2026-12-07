@@ -164,7 +164,7 @@ struct OnboardingView: View {
         seen = Onboarding.currentVersion
         model.welcomeStep = 0
         guard model.route == .welcome else { return }
-        if model.backStack.isEmpty { model.go(.home) } else { model.goBack() }
+        model.leaveWelcome()
     }
 }
 

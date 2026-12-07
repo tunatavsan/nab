@@ -37,7 +37,7 @@ public enum ThreadFilter: Hashable, Sendable {
     case source(String)
 }
 
-/// The library's one timeline (replaces `HomeLayout`): pure, so every rule is a test.
+/// The library's one timeline: pure, so every rule is a test.
 public enum ThreadList {
     /// The title of the section that holds the open session.
     public static let openTitle = "This session"
