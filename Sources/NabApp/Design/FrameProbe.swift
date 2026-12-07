@@ -10,29 +10,28 @@ final class FrameProbe {
     static let shared = FrameProbe()
     nonisolated static let enabled = ProcessInfo.processInfo.environment["NAB_FRAME_PROBE"] == "1"
 
-    private var stamps: [CFTimeInterval] = []
-    private var label = ""
-    private var finish: DispatchWorkItem?
+    /// Ticks per label: two animations running at once (a scroll and a fade) are measured apart.
+    private var stamps: [String: [CFTimeInterval]] = [:]
+    private var finish: [String: DispatchWorkItem] = [:]
 
     func tick(_ label: String) {
         guard Self.enabled else { return }
-        if stamps.isEmpty { self.label = label }
-        guard label == self.label else { return }
         // Several views can ask in one frame; calls closer than 2 ms are the same frame.
         let now = CACurrentMediaTime()
-        if let last = stamps.last, now - last < 0.002 { return }
-        stamps.append(now)
-        finish?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.report() }
-        finish = work
+        if let last = stamps[label]?.last, now - last < 0.002 { return }
+        stamps[label, default: []].append(now)
+        finish[label]?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.report(label) }
+        finish[label] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     /// Splits ticks into bursts (one animation each), maps each tick to the display frame it fell in,
     /// and reports how many of the burst's frames were actually drawn. 100 % at 120 Hz means every
     /// refresh carried a new frame.
-    private func report() {
-        defer { stamps = [] }
+    private func report(_ label: String) {
+        let stamps = self.stamps.removeValue(forKey: label) ?? []
+        finish[label] = nil
         let screenHz = NSScreen.main?.maximumFramesPerSecond ?? 60
         let period = 1 / Double(screenHz)
         var bursts: [[CFTimeInterval]] = [[]]
@@ -66,6 +65,51 @@ final class FrameProbe {
         } else {
             try? Data(line.utf8).write(to: log)
         }
+    }
+}
+
+extension FrameProbe {
+    /// Window springs run in Core Animation, outside SwiftUI: this samples `view`'s layer on every display refresh for
+    /// `duration` and ticks once per refresh in which its presented transform or opacity moved. No cost unless
+    /// `NAB_FRAME_PROBE=1`.
+    func watch(_ view: NSView, label: String, for duration: TimeInterval) {
+        guard Self.enabled else { return }
+        LayerWatcher(view: view, label: label, until: CACurrentMediaTime() + duration + 0.05).start()
+    }
+}
+
+@MainActor
+private final class LayerWatcher: NSObject {
+    private weak var view: NSView?
+    private let label: String
+    private let until: CFTimeInterval
+    private var link: CADisplayLink?
+    private var last: (CATransform3D, Float)?
+
+    init(view: NSView, label: String, until: CFTimeInterval) {
+        self.view = view
+        self.label = label
+        self.until = until
+    }
+
+    func start() {
+        guard let view else { return }
+        let link = view.displayLink(target: self, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func step() {
+        guard let layer = view?.layer, CACurrentMediaTime() < until else {
+            link?.invalidate()
+            link = nil
+            return
+        }
+        let shown = layer.presentation() ?? layer
+        let now = (shown.transform, shown.opacity)
+        if let last, CATransform3DEqualToTransform(last.0, now.0), last.1 == now.1 { return }
+        last = now
+        FrameProbe.shared.tick(label)
     }
 }
 

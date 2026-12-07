@@ -95,6 +95,19 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
         bringForward()
     }
 
+    #if DEBUG
+        /// `NAB_OPEN`'s `lib:<name>` steps: `jump:<seconds>` scrolls the open video's transcript to that moment.
+        func simulate(_ name: String) {
+            if name.hasPrefix("jump:"), let seconds = Double(name.dropFirst("jump:".count)),
+                case .video(let id) = model.route
+            {
+                model.jump(to: id, at: seconds)
+            } else {
+                UIProbe.log("hook unknown=lib:\(name)")
+            }
+        }
+    #endif
+
     private func bringForward() {
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
@@ -164,18 +177,21 @@ final class LibraryModel {
         self.route = route
         // A page reads `focus` when it appears, so a moment from an earlier visit must not scroll the next one.
         focus = nil
+        UIProbe.log("route=\(route)")
     }
 
     func goBack() {
         guard let previous = backStack.popLast() else { return }
         forwardStack.append(route)
         route = previous
+        UIProbe.log("route=\(route)")
     }
 
     func goForward() {
         guard let next = forwardStack.popLast() else { return }
         backStack.append(route)
         route = next
+        UIProbe.log("route=\(route)")
     }
 
     /// The videos the current page is about.

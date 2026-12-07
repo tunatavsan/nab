@@ -658,6 +658,7 @@ final class CaptureCenter {
         var next = next
         next.pulse = (toast?.pulse ?? 0) + 1
         toast = next
+        UIProbe.log("toast=\(next.title)")
         toastDismissal?.cancel()
         guard !hold, !toastHovered else { return }
         scheduleDismissal(after: next.tone == .failed ? 3.6 : 2.2)

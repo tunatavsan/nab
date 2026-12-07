@@ -139,16 +139,31 @@ final class AskWindowController {
         }
         // Reopened while closing: `present` cancels the close animation, and the panel stays where it is.
         if !panel.isVisible { panel.placeTopCenter(offset: AskMetrics.topOffset) }
-        panel.present()
+        panel.present(probe: "ask.open")
         panel.makeKey()
         model.focusRequest += 1
         install()
+        UIProbe.log("ask presence=window chat=\(Conversation.id(for: model.ids))")
     }
 
     func close() {
         removeMonitors()
-        panel.dismiss()
+        let wasVisible = isVisible
+        panel.dismiss(probe: "ask.close")
+        if wasVisible { UIProbe.log("ask presence=hidden chat=\(Conversation.id(for: model.ids))") }
     }
+
+    #if DEBUG
+        /// `NAB_OPEN`'s `ask:<name>` steps: the window's own events, driven without real keys or clicks.
+        func simulate(_ name: String) {
+            switch name {
+            case "escape", "close": close()
+            case "outside": closeForOutsideClick()
+            case "summarize": summarizeNow()
+            default: UIProbe.log("hook unknown=ask:\(name)")
+            }
+        }
+    #endif
 
     /// A click outside closes the window, unless it is what following a timecode just caused: the browser coming
     /// forward, the Automation prompt it can raise, the player or the library opening.
@@ -255,6 +270,15 @@ final class AskWindowController {
 
     private func install() {
         removeMonitors()
+        if !UIProbe.ignoresOutsideClicks { installClickMonitors() }
+        monitors.append(
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, event.window === self.panel else { return event }
+                return self.handle(event) ? nil : event
+            } as Any)
+    }
+
+    private func installClickMonitors() {
         monitors.append(
             NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
                 MainActor.assumeIsolated { self?.closeForOutsideClick() }
@@ -264,11 +288,6 @@ final class AskWindowController {
                 guard let self, event.window !== self.panel, !MiniPlayer.shared.owns(event.window) else { return event }
                 self.closeForOutsideClick()
                 return event
-            } as Any)
-        monitors.append(
-            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.panel else { return event }
-                return self.handle(event) ? nil : event
             } as Any)
     }
 

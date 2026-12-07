@@ -58,11 +58,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // separated by spaces, are handled `NAB_OPEN_GAP` seconds apart (default 1.5): a scripted walk.
                 let env = ProcessInfo.processInfo.environment
                 let gap = env["NAB_OPEN_GAP"].flatMap(Double.init) ?? 1.5
-                // `shortcut:<name>` (nab, copy, summarize, close) runs that global shortcut's handler instead.
+                // `shortcut:<name>` (nab, copy, summarize, close) runs that global shortcut's handler instead;
+                // `ask:…`, `lib:…` and `panel:…` drive a surface's own events (see `runHook`), `wait:<s>` pauses.
                 for (index, raw) in (env["NAB_OPEN"] ?? "").split(separator: " ").enumerated() {
                     if index > 0 { try? await Task.sleep(for: .seconds(gap)) }
+                    UIProbe.log("hook \(raw)")
                     if raw.hasPrefix("shortcut:") {
                         runShortcut(String(raw.dropFirst("shortcut:".count)))
+                    } else if raw.hasPrefix("wait:"), let seconds = Double(raw.dropFirst("wait:".count)) {
+                        try? await Task.sleep(for: .seconds(seconds))
+                    } else if ["ask:", "lib:", "panel:"].contains(where: raw.hasPrefix) {
+                        runHook(String(raw))
                     } else if let url = URL(string: String(raw)) {
                         application(NSApp, open: [url])
                     }
@@ -105,6 +111,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "summarize": askShortcut()
             case "close": center.closeSession(announce: true)
             default: break
+            }
+        }
+
+        /// Debug hooks read only from `NAB_OPEN`, never from a `nab://` link: `ask:<event>` reaches the Ask window,
+        /// `lib:<event>` the library window, `panel:open` opens the menu bar panel. Text after a second colon is percent-decoded.
+        private func runHook(_ raw: String) {
+            let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return }
+            switch (parts[0], parts[1]) {
+            case ("ask", let event): askWindow.simulate(event)
+            case ("lib", let event): libraryWindow().simulate(event)
+            case ("panel", "open"): status.show()
+            default: UIProbe.log("hook unknown=\(raw)")
             }
         }
     #endif

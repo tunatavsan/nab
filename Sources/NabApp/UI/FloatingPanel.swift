@@ -88,7 +88,10 @@ final class FloatingPanel: NSPanel {
         invalidateShadow()
     }
 
-    func present(reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
+    /// `probe` names the open animation for `NAB_FRAME_PROBE`.
+    func present(
+        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, probe: String? = nil
+    ) {
         motionToken += 1
         let wasVisible = isVisible
         // Reopened while lifting out: the close animation holds its last frame (collapsed, transparent) until
@@ -118,10 +121,12 @@ final class FloatingPanel: NSPanel {
         layer.add(spring, forKey: "nab.open.transform")
         layer.add(fade, forKey: "nab.open.opacity")
         CATransaction.commit()
+        if let probe { FrameProbe.shared.watch(host, label: probe, for: spring.duration) }
     }
 
     func dismiss(
-        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, completion: (() -> Void)? = nil
+        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, probe: String? = nil,
+        completion: (() -> Void)? = nil
     ) {
         guard isVisible, !isClosing else {
             completion?()
@@ -163,6 +168,7 @@ final class FloatingPanel: NSPanel {
         }
         layer.add(group, forKey: "nab.close")
         CATransaction.commit()
+        if let probe { FrameProbe.shared.watch(host, label: probe, for: group.duration) }
     }
 }
 

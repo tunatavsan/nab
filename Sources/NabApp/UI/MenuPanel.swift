@@ -179,10 +179,12 @@ final class StatusController {
         if !panel.isVisible { panel.place(below: anchorRect) }
         panel.present()
         panel.makeKey()
-        monitors.append(
-            NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-                MainActor.assumeIsolated { self?.close() }
-            } as Any)
+        if !UIProbe.ignoresOutsideClicks {
+            monitors.append(
+                NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.close() }
+                } as Any)
+        }
         monitors.append(
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 // Only the panel's own Esc; in the library or the floating window it belongs to them.
