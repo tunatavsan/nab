@@ -52,6 +52,11 @@ final class Assistant {
     private var keyRevision = 0
     /// Chat writes, one after another, so a late partial save can never overwrite the finished chat.
     @ObservationIgnored private var saves: Task<Void, Never>?
+    /// Chats that left memory wait here for `PendingRemoval.grace` before their files leave the disk, so Undo can
+    /// bring them back (T4.6). Keyed by chat id.
+    @ObservationIgnored private let removals = RemovalQueue<Conversation>()
+    /// The group of the last "Clear chat", the one `undoClear` takes back.
+    @ObservationIgnored private var lastClear: Int?
     /// The most often a streaming answer is written to disk.
     private static let saveInterval: Duration = .seconds(2)
     /// False while a debug fixture provides the provider: nothing the run changes is saved.
@@ -74,6 +79,9 @@ final class Assistant {
             }
         #endif
         center.onRemove = { [weak self] ids in self?.entriesRemoved(ids) }
+        center.onRestore = { [weak self] ids in self?.entriesRestored(ids) }
+        center.onUndoClear = { [weak self] in self?.undoClear() }
+        removals.onDue = { [weak self] groups in self?.removalsDue(groups) }
         center.isAnswering = { [weak self] in self?.streaming.isEmpty == false }
         Self.main = self
         Task { [weak self, store = center.store] in
@@ -255,13 +263,16 @@ final class Assistant {
         send(ChatMessage(role: .user, text: question.text, isSummaryRequest: question.isSummaryRequest), to: entryIDs)
     }
 
-    /// Videos left the library: chats left with no video stop streaming and are dropped, in memory and on disk, so
-    /// a finishing answer cannot write them back. A chat that still has a video in the library is kept.
+    /// Videos left the library: chats left with no video stop streaming and are dropped from memory at once, and from
+    /// disk when the wait for Undo ends, so a finishing answer cannot write them back. A chat that still has a video in
+    /// the library is kept.
     private func entriesRemoved(_ removed: Set<String>) {
         let remaining = Set(center.entries.map(\.id))
         let gone = Conversation.ids(about: removed, keeping: remaining, in: byID.values)
         guard !gone.isEmpty else { return }
+        var leaving: [String: Conversation] = [:]
         for id in gone {
+            if let chat = byID[id] { leaving[id] = stoppedIfStreaming(chat) }
             tasks[id]?.cancel()
             tasks[id] = nil
             streaming.remove(id)
@@ -270,17 +281,56 @@ final class Assistant {
             markSeen(id)
         }
         reindex()
+        removals.plan(leaving)
+    }
+
+    /// The records are back: the chats about them are too.
+    private func entriesRestored(_ ids: Set<String>) {
+        let back = removals.restore { !ids.isDisjoint(with: $0.entryIDs) }
+        for (id, chat) in back where byID[id] == nil { byID[id] = chat }
+        reindex()
+    }
+
+    /// A chat taken out while its answer was still being written reads as a stopped answer when it comes back.
+    private func stoppedIfStreaming(_ chat: Conversation) -> Conversation {
+        guard streaming.contains(chat.id), let last = chat.messages.indices.last, chat.messages[last].role == .assistant
+        else { return chat }
+        var copy = chat
+        copy.messages[last].stopped = true
+        return copy
+    }
+
+    /// The wait ran out: the chat files go from the disk.
+    private func removalsDue(_ groups: [PendingRemoval<Conversation>.Group]) {
+        let ids = groups.flatMap { $0.items.keys }.sorted()
+        for group in groups { center.dismissUndo(chat: true, token: group.token) }
+        deleteFiles(of: ids)
+    }
+
+    private func deleteFiles(of ids: [String]) {
+        guard !ids.isEmpty else { return }
         let store = center.store
         let previous = saves
         saves = Task { [center] in
             await previous?.value
             do {
-                for id in gone { try await store.deleteConversation(id) }
+                for id in ids { try await store.deleteConversation(id) }
             } catch {
-                center.report(error, while: "removing chats of removed items")
+                center.report(error, while: "removing chats")
             }
         }
+        for id in ids { UIProbe.log("pending remove=\(id) state=done") }
     }
+
+    /// Quitting: chats that still wait are deleted now, and this returns when the disk has it.
+    func flushRemovals() async {
+        let groups = removals.flush()
+        for group in groups { center.dismissUndo(chat: true, token: group.token) }
+        deleteFiles(of: groups.flatMap { $0.items.keys }.sorted())
+        await saves?.value
+    }
+
+    var hasPendingRemovals: Bool { !removals.isEmpty }
 
     /// Stops the answer being written, and cancels a question still held for its record. A held question's text
     /// comes back so the caller can put it in the field again; nil otherwise.
@@ -294,22 +344,32 @@ final class Assistant {
         return held.text
     }
 
+    /// Empties the chat. It leaves memory at once; its file goes when the wait for `undoClear` ends, or is written
+    /// over by the next question, which cancels the removal.
     func clear(_ entryIDs: [String]) {
         let id = Conversation.id(for: entryIDs)
         tasks[id]?.cancel()
         markSeen(id)
+        let old = byID[id]
         byID[id] = Conversation(entryIDs: entryIDs)
         reindex()
-        let store = center.store
-        let previous = saves
-        saves = Task { [center] in
-            await previous?.value
-            do {
-                try await store.deleteConversation(id)
-            } catch {
-                center.report(error, while: "clearing the chat")
-            }
+        guard let old, !old.messages.isEmpty, let token = removals.plan([id: stoppedIfStreaming(old)]) else { return }
+        lastClear = token
+        center.offerUndo(.init(kind: .clearedChat, token: token, deadline: .now + PendingRemoval<Conversation>.grace))
+        UIProbe.log("pending remove=\(id) state=waiting")
+    }
+
+    /// Brings the last cleared chat back, while its wait has not ended and nothing was written to it since.
+    func undoClear() {
+        guard let token = lastClear else { return }
+        lastClear = nil
+        center.dismissUndo(chat: true, token: token)
+        guard let group = removals.undo(token) else { return }
+        for (id, chat) in group.items {
+            byID[id] = chat
+            UIProbe.log("pending remove=\(id) state=undone")
         }
+        reindex()
     }
 
     @discardableResult
@@ -465,6 +525,14 @@ final class Assistant {
     }
 
     private func save(_ conversation: Conversation) {
+        // A write under the id of a chat that waits to go (a new question after "Clear chat") cancels its removal.
+        if removals.write(conversation.id) {
+            UIProbe.log("pending remove=\(conversation.id) state=cancelled")
+            if let token = lastClear, removals.state.group(token) == nil {
+                lastClear = nil
+                center.dismissUndo(chat: true, token: token)
+            }
+        }
         let store = center.store
         let previous = saves
         saves = Task { [center] in
@@ -479,7 +547,10 @@ final class Assistant {
 
     /// The chat as it is now, with the answer so far marked stopped; the finished chat replaces it.
     private func savePartial(_ id: String, _ answerID: UUID, _ text: String) {
-        guard let conversation = byID[id], streaming.contains(id) else { return }
+        // Not after the chat was cleared or removed under the answer: that would write over the wait for Undo.
+        guard let conversation = byID[id], streaming.contains(id),
+            conversation.messages.contains(where: { $0.id == answerID })
+        else { return }
         save(conversation.writing(answer: answerID, text: text))
     }
 
@@ -511,7 +582,7 @@ final class Assistant {
             }
         }
         answerEnded(id, failed)
-        guard var conversation = byID[id] else { return }
+        guard var conversation = byID[id], conversation.messages.contains(where: { $0.id == answerID }) else { return }
         conversation.updatedAt = .now
         byID[id] = conversation
         reindex()

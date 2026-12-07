@@ -196,6 +196,10 @@ enum LibraryMetrics {
     static let defaultWidth: CGFloat = 1240
     static let defaultHeight: CGFloat = 800
     static let sidebarWidth: CGFloat = 300
+    /// The toast at the bottom of the window: its distance from the bottom edge, its height and the countdown line.
+    static let toastInset: CGFloat = 20
+    static let toastHeight: CGFloat = 40
+    static let toastBar: CGFloat = 2
     /// A row's thumbnail is 16:9 at this width (50 × 28).
     static let rowThumbWidth: CGFloat = 50
     /// A session's stack of up to three thumbnails: each one sits this far right of the one behind it.

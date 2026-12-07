@@ -17,16 +17,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openVideo: { [weak self] id, seconds in self?.libraryWindow().showVideo(id, at: seconds) })
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard assistant.hasPendingWork else { return .terminateNow }
+        if assistant.hasPendingWork, !confirmQuit() { return .terminateCancel }
+        // Removals still waiting for an Undo are deleted now; the app closes when the disk has them (T4.6).
+        guard assistant.hasPendingRemovals || center.removals.isEmpty == false else { return .terminateNow }
+        Task {
+            await assistant.flushRemovals()
+            await center.flushRemovals()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    /// Whether to quit while an answer is still being written.
+    private func confirmQuit() -> Bool {
         #if DEBUG
-            if ProcessInfo.processInfo.environment["NAB_NO_QUIT_CONFIRM"] == "1" { return .terminateNow }
+            if ProcessInfo.processInfo.environment["NAB_NO_QUIT_CONFIRM"] == "1" { return true }
         #endif
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = "An answer is still being written. Quit anyway?"
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

@@ -90,9 +90,9 @@ struct ChatView: View {
             HStack(spacing: Space.xs) {
                 NabButton("Copy chat", kind: .ghost, action: model.copyChat)
                     .help("Copy this conversation as text")
-                NabButton("New chat", kind: .ghost) { assistant.clear(entryIDs) }
+                NabButton("Clear chat", kind: .ghost) { assistant.clear(entryIDs) }
                     .disabled(busy)
-                    .help("Start a new chat about these")
+                    .help("Clear this chat; Undo is offered for a few seconds")
             }
         }
     }

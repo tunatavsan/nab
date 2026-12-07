@@ -48,6 +48,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
             window.center()
         }
         reportSize()
+        center.libraryIsFront = { [weak self] in self?.window.isKeyWindow == true }
     }
 
     /// The window is on screen with the chat's page.
@@ -137,7 +138,8 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
         /// `NAB_OPEN`'s `lib:<name>` steps. `jump:<seconds>` scrolls the open video's transcript to that moment;
         /// `select:<id>` picks a row as a click does (a row id or an item id); `multi:<id>,<id>` picks several as ⌘-clicks
         /// do; `move:down|up|shiftdown|shiftup` is an arrow key; `return` is ↩; `cmd:<name>` is a Library menu command;
-        /// `size:<w>x<h>` sets the content size of the window; `palette:<key>` drives the ⌘K palette.
+        /// `size:<w>x<h>` sets the content size of the window; `palette:<key>` drives the ⌘K palette; `remove:<id>`,
+        /// `clear:<chat>` and `undo` drive a removal.
         func simulate(_ name: String) {
             let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
             let argument = parts.count > 1 ? parts[1] : ""
@@ -179,6 +181,13 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
                 // The ⌘K palette's keys without a keyboard: `palette:select:<n>`, `palette:showall:<group>`,
                 // `palette:return`, `palette:cmdreturn`.
                 NotificationCenter.default.post(name: SearchPalette.probeNotice, object: argument)
+            case "remove":
+                if let entry = model.center.entry(argument) { model.remove(entry) }
+            case "clear":
+                model.assistant.clear(
+                    argument.hasPrefix("pack:")
+                        ? argument.dropFirst(5).split(separator: "+").map(String.init) : [argument])
+            case "undo": model.center.undoRemoval()
             default: UIProbe.log("hook unknown=lib:\(name)")
             }
         }
@@ -207,6 +216,11 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         DockPresence.update(closing: window)
+        // Closing the window ends the wait for Undo: what is removed goes from the disk now (T4.6).
+        Task { [model] in
+            await model.assistant.flushRemovals()
+            await model.center.flushRemovals()
+        }
     }
 }
 
@@ -540,7 +554,8 @@ final class LibraryModel {
 
     /// ⇧⌘C: copies the current page's items, or the open session when no page is open.
     func copyPage() {
-        copy(currentIDs.isEmpty ? center.sessionSummaryIDs() : currentIDs)
+        center.copySaying(
+            (currentIDs.isEmpty ? center.sessionSummaryIDs() : currentIDs).compactMap { center.entry($0) })
     }
 
     /// The current chat as plain text, for pasting elsewhere.
@@ -676,8 +691,8 @@ final class LibraryModel {
         return rows.filter { picked.contains($0.id) }
     }
 
-    /// ⌘⌫ and Remove from Library: the selected rows' items leave the library and the neighbor row opens. More than
-    /// one item asks first.
+    /// ⌘⌫ and Remove from Library: the selected rows' items leave the library and the neighbor row opens. Nothing
+    /// asks: the toast offers Undo for a few seconds.
     func remove(rows: [ThreadRow]) {
         var seen: Set<String> = []
         remove(entries: rows.flatMap(\.entryIDs).filter { seen.insert($0).inserted }, rows: rows)
@@ -685,7 +700,6 @@ final class LibraryModel {
 
     private func remove(entries ids: [String], rows: [ThreadRow]) {
         guard !ids.isEmpty else { return }
-        if ids.count > 1, !confirmRemoval(of: ids.count) { return }
         let visible = visibleRows
         let gone = Set(rows.flatMap { [$0.id] + $0.children.map(\.id) })
         let next = ThreadNavigation.neighbor(afterRemoving: gone, in: visible.map(\.id))
@@ -707,18 +721,6 @@ final class LibraryModel {
         case .thread(let ids), .selection(let ids): ids.contains(where: removed.contains)
         case .settings, .welcome: false
         }
-    }
-
-    private func confirmRemoval(of count: Int) -> Bool {
-        #if DEBUG
-            if ProcessInfo.processInfo.environment["NAB_NO_QUIT_CONFIRM"] == "1" { return true }
-        #endif
-        let alert = NSAlert()
-        alert.messageText = "Remove \(count) items from the library?"
-        alert.informativeText = "Their chats go with them."
-        alert.addButton(withTitle: "Remove")
-        alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
     }
 
     // MARK: Library menu
@@ -783,6 +785,7 @@ struct LibraryView: View {
                 SearchPalette(model: model)
                     .transition(.opacity.animation(Motion.resolved(Motion.snap, reduceMotion: reduceMotion)))
             }
+            LibraryToastLayer(center: model.center)
         }
         .libraryGround()
         .onGeometryChange(for: CGFloat.self) {

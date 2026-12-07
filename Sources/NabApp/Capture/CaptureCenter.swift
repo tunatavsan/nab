@@ -41,7 +41,10 @@ final class CaptureCenter {
     var session: [Entry] { tray }
     var trayCaptures: [Capture] { tray.compactMap(\.capture) }
 
-    init() { UserDefaults.standard.register(defaults: ["autoCopy": true]) }
+    init() {
+        UserDefaults.standard.register(defaults: ["autoCopy": true])
+        removals.onDue = { [weak self] groups in self?.removalsDue(groups) }
+    }
 
     let registry = SourceRegistry.standard
     let store = LibraryStore()
@@ -258,12 +261,40 @@ final class CaptureCenter {
         }
     }
 
-    /// Told which entries were removed, so chats about them stop and go (set by the assistant).
+    /// Told which entries were removed, so chats about them stop and wait to go (set by the assistant).
     @ObservationIgnored var onRemove: (Set<String>) -> Void = { _ in }
+    /// Told which entries came back, so the chats about them come back too (set by the assistant).
+    @ObservationIgnored var onRestore: (Set<String>) -> Void = { _ in }
+    /// Brings a cleared chat back (set by the assistant).
+    @ObservationIgnored var onUndoClear: () -> Void = {}
 
-    /// Removes entries from the library. A fetch or save still running for them stops, and a half-arrived file is
-    /// removed with it; files already saved stay, since they are the user's.
+    /// What the toast offers to undo, while the removal still waits (T4.6). One at a time: the newest action.
+    struct PendingUndo: Equatable {
+        enum Kind: Equatable {
+            case removed(count: Int)
+            case clearedChat
+        }
+        let kind: Kind
+        /// Names the group in the queue of its kind (records and chats keep their own queues).
+        let token: Int
+        let deadline: ContinuousClock.Instant
+    }
+    private(set) var pendingUndo: PendingUndo?
+
+    /// Whether the library window is the one in front (set by the window); confirmations then show inside it.
+    @ObservationIgnored var libraryIsFront: () -> Bool = { false }
+    /// The confirmation shown at the bottom of the library window while it is in front (U-8).
+    private(set) var windowToast: Toast?
+    @ObservationIgnored private var windowToastDismissal: Task<Void, Never>?
+
+    /// Removed entries wait here for `PendingRemoval.grace` before their records leave the disk.
+    @ObservationIgnored let removals = RemovalQueue<Entry>()
+
+    /// Removes entries from the library. They leave memory at once; their records leave the disk when the wait for
+    /// "Undo" ends (`undoRemoval`). A fetch or save still running for them stops, and a half-arrived file is removed
+    /// with it; files already saved stay, since they are the user's.
     func remove(_ ids: Set<String>) {
+        let gone = entries.filter { ids.contains($0.id) }
         for id in ids {
             work.removeValue(forKey: id)?.cancel()
             fetching.remove(id)
@@ -273,12 +304,65 @@ final class CaptureCenter {
         }
         entries.removeAll { ids.contains($0.id) }
         onRemove(ids)
-        write("removing from the library") { store in
-            for id in ids {
-                try await store.delete(id)
-                try await store.deleteConversation(id)
+        guard let token = removals.plan(Dictionary(gone.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
+        else { return }
+        offerUndo(.init(kind: .removed(count: gone.count), token: token, deadline: .now + PendingRemoval<Entry>.grace))
+        for entry in gone { UIProbe.log("pending remove=\(entry.id) state=waiting") }
+    }
+
+    /// Brings back what the toast offers: removed records (and the chats about them) or a cleared chat.
+    func undoRemoval() {
+        guard let undo = pendingUndo else { return }
+        switch undo.kind {
+        case .clearedChat:
+            onUndoClear()
+        case .removed:
+            guard let group = removals.undo(undo.token) else {
+                pendingUndo = nil
+                return
+            }
+            pendingUndo = nil
+            entries += group.items.values
+            entries.sort { $0.addedAt > $1.addedAt }
+            onRestore(Set(group.items.keys))
+            // An entry still being read or saved when it went carries on where it stopped.
+            for entry in group.items.values {
+                UIProbe.log("pending remove=\(entry.id) state=undone")
+                switch entry.phase {
+                case .fetching: fetch(entry.id)
+                case .saving: save(entry.id)
+                case .ready, .failed: break
+                }
             }
         }
+    }
+
+    /// Shows a removal as undoable; the newest one replaces the last.
+    func offerUndo(_ undo: PendingUndo) { pendingUndo = undo }
+
+    /// A removal of `chat`'s kind ended (time ran out, undone or cancelled): its toast goes.
+    func dismissUndo(chat: Bool, token: Int) {
+        guard let undo = pendingUndo, undo.token == token else { return }
+        if (undo.kind == .clearedChat) == chat { pendingUndo = nil }
+    }
+
+    /// The wait ran out: the records go from the disk.
+    private func removalsDue(_ groups: [PendingRemoval<Entry>.Group]) {
+        for group in groups {
+            dismissUndo(chat: false, token: group.token)
+            for id in group.items.keys.sorted() {
+                write("removing from the library") { try await $0.delete(id) }
+                UIProbe.log("pending remove=\(id) state=done")
+            }
+        }
+    }
+
+    /// Quitting: whatever still waits is deleted now, and this returns when the disk has it.
+    func flushRemovals() async {
+        let groups = removals.flush()
+        pendingUndo = nil
+        removalsDue(groups)
+        await writes?.value
     }
 
     func entry(_ id: String) -> Entry? { entries.first { $0.id == id } }
@@ -361,6 +445,8 @@ final class CaptureCenter {
         let payload = CopyPayload.session(captures)
         Pasteboard.write(payload)
         clipboard.copied(at: Pasteboard.board.changeCount, automatic: automatic)
+        let place = FeedbackPlace.of(libraryFront: libraryIsFront(), working: false, hasAction: false)
+        UIProbe.log("copied where=\(place == .window ? "window" : "rack")")
         return payload
     }
 
@@ -662,6 +748,13 @@ final class CaptureCenter {
     }
 
     private func persist(_ entry: Entry) {
+        // A write under the id of a record that waits to go (the same link nabbed again) cancels its removal.
+        if removals.write(entry.id) {
+            UIProbe.log("pending remove=\(entry.id) state=cancelled")
+            if let undo = pendingUndo, case .removed = undo.kind, removals.state.group(undo.token) == nil {
+                pendingUndo = nil
+            }
+        }
         write("saving \(entry.title)") { try await $0.save(entry) }
     }
 
@@ -690,6 +783,7 @@ final class CaptureCenter {
 
     func show(_ next: Toast, hold: Bool = false) {
         var next = next
+        if place(of: next) == .window { return showInWindow(next) }
         next.pulse = (toast?.pulse ?? 0) + 1
         toast = next
         UIProbe.log("toast=\(next.title)")
@@ -712,6 +806,31 @@ final class CaptureCenter {
         card.answer = .init(chat: chat, ids: ids, summary: summary, failed: failed)
         show(card)
         UIProbe.log("rack answer=\(chat) state=\(failed ? "failed" : "ready")")
+    }
+
+    private func place(of toast: Toast) -> FeedbackPlace {
+        FeedbackPlace.of(
+            libraryFront: libraryIsFront(), working: toast.tone == .working, hasAction: !toast.saveAgain.isEmpty)
+    }
+
+    private func showInWindow(_ next: Toast) {
+        var next = next
+        next.pulse = (windowToast?.pulse ?? 0) + 1
+        windowToast = next
+        UIProbe.log("toast=\(next.title) where=window")
+        windowToastDismissal?.cancel()
+        windowToastDismissal = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(next.tone == .failed ? 3.6 : 2.2))
+            guard !Task.isCancelled else { return }
+            self?.windowToast = nil
+        }
+    }
+
+    /// Says what was copied, in the place the person is looking at.
+    func copySaying(_ entries: [Entry]) {
+        let captures = entries.compactMap(\.capture)
+        guard let payload = copy(entries) else { return }
+        show(.init(tone: .done, title: RackText.copied(Tally(captures: captures)), detail: Self.pasteHint(payload)))
     }
 
     private func scheduleDismissal(after seconds: Double) {
