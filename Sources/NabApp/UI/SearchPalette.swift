@@ -106,7 +106,7 @@ struct SearchPalette: View {
                 footer
             }
             .frame(width: 660)
-            .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+            .groundGlass(in: .rect(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.lineStrong))
             .shadow(color: .black.opacity(0.4), radius: 28, y: 14)
             .padding(.top, 84)

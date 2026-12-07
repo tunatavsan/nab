@@ -17,17 +17,24 @@ enum Palette {
     static let surface = dynamic(dark: 0x14161B, light: 0xFFFFFF)
     /// Side columns inside the surface.
     static let sunken = dynamic(dark: 0x121419, light: 0xF6F7F8)
-    /// The tint of the library window's glass ground: the same light tint the panel's ring carries
-    /// (black 0.24 in the dark, white 0.34 in the light), so the two read as one material.
-    static let groundTint = dynamic(dark: 0x000000, light: 0xFFFFFF, darkAlpha: 0.24, lightAlpha: 0.34)
+    /// The tint of every ground (the panel's ring, the Ask window, the library window, the search palette); the
+    /// numbers are `GroundRecipe`'s, whose targets the tests hold (T7).
+    static let groundTint = dynamic(
+        dark: GroundRecipe.dark.tint, light: GroundRecipe.light.tint, darkAlpha: GroundRecipe.dark.tintAlpha,
+        lightAlpha: GroundRecipe.light.tintAlpha)
+    /// Under the glass of every ground: what makes the ground the same depth on a white and on a black background.
+    static let groundVeil = dynamic(
+        dark: GroundRecipe.dark.veil, light: GroundRecipe.light.veil, darkAlpha: GroundRecipe.dark.veilAlpha,
+        lightAlpha: GroundRecipe.light.veilAlpha)
     /// Extra tint for the cells that hold long text (transcript, chat answers, settings). Plain glass lets the
     /// desktop through at full strength, so a busy wallpaper can fight the words; this darkens (dark) or whitens
-    /// (light) the glass behind them until the secondary ink stays readable on any wallpaper. The light value is
-    /// higher because dark ink on a bright, patterned background loses contrast faster than light ink on a dark
-    /// one. Unmeasured: set without a screenshot, to be tuned against real wallpapers.
-    static let readingTint = dynamic(dark: 0x000000, light: 0xFFFFFF, darkAlpha: 0.30, lightAlpha: 0.45)
-    /// Cards and cells on the surface.
-    static let raised = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.045, lightAlpha: 0.035)
+    /// (light) the glass behind them. The ground is nearly opaque now, so the wallpaper no longer fights the words
+    /// and this only lifts the cell one more step off the ground. Unmeasured: set without a screenshot (queued).
+    static let readingTint = dynamic(dark: 0xFFFFFF, light: 0xFFFFFF, darkAlpha: 0.03, lightAlpha: 0.30)
+    /// Cards and cells on the surface: a step off the ground, at least 4 L* (`GroundRecipe`).
+    static let raised = dynamic(
+        dark: GroundRecipe.dark.cell, light: GroundRecipe.light.cell, darkAlpha: GroundRecipe.dark.cellAlpha,
+        lightAlpha: GroundRecipe.light.cellAlpha)
     /// Hairlines and card borders.
     static let line = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.07, lightAlpha: 0.08)
     /// Selected card border and the rim of floating layers.

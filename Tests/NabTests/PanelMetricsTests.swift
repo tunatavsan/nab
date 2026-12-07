@@ -61,4 +61,48 @@ import Testing
         #expect(line(.read, 300).hasSuffix(" · Opus"))
         #expect(!line(.read, 300).contains("Ready"))
     }
+
+    // MARK: Ground (T7)
+
+    @Test func theColorMathHoldsAtItsEnds() {
+        #expect(RGB.white.lightness > 99.9 && RGB.black.lightness < 0.1)
+        #expect(abs(RGB.white.contrast(with: .black) - 21) < 0.01)
+        #expect(RGB.black.over(.white, alpha: 0.25) == RGB(191.25, 191.25, 191.25))
+    }
+
+    @Test func theDarkGroundIsDeepOnWhiteAndNotBlackOnBlack() {
+        let white = GroundRecipe.dark.ground(over: .white).lightness
+        let black = GroundRecipe.dark.ground(over: .black).lightness
+        #expect(white <= 16)
+        #expect(black >= 5)
+        #expect((3...8).contains(white - black))
+    }
+
+    @Test func theLightGroundIsBrightOnBlackAndCloseToItOnWhite() {
+        let white = GroundRecipe.light.ground(over: .white).lightness
+        let black = GroundRecipe.light.ground(over: .black).lightness
+        #expect(black >= 90)
+        #expect((3...8).contains(white - black))
+    }
+
+    @Test func aCellStaysAStepOffTheGroundOnEitherBackground() {
+        for recipe in [GroundRecipe.dark, GroundRecipe.light] {
+            for background in [RGB.white, RGB.black] {
+                let step = abs(recipe.cell(over: background).lightness - recipe.ground(over: background).lightness)
+                #expect(step >= 4)
+            }
+        }
+    }
+
+    @Test func theThreeInksReadOnTheirWorstCell() {
+        // The worst cell: the lightest dark one (white behind), the darkest light one (black behind).
+        let dark = GroundRecipe.dark.cell(over: .white)
+        let light = GroundRecipe.light.cell(over: .black)
+        #expect(RGB(hex: 0xE8EAED).contrast(with: dark) >= 7)
+        #expect(RGB(hex: 0xC0C6CE).contrast(with: dark) >= 4.5)
+        #expect(RGB(hex: 0xB0B7C0).contrast(with: dark) >= 3)
+        #expect(RGB(hex: 0x14161A).contrast(with: light) >= 7)
+        #expect(RGB(hex: 0x454B53).contrast(with: light) >= 4.5)
+        #expect(RGB(hex: 0x5C636C).contrast(with: light) >= 3)
+    }
 }

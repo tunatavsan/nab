@@ -12,26 +12,53 @@ extension View {
         glassEffect(.regular, in: .rect(cornerRadius: Radius.cell, style: .continuous))
     }
 
-    /// The ring that holds the cells of a floating layer: Liquid Glass with a light tint and a 1 pt rim.
-    func ring() -> some View { modifier(RingGlass()) }
+    /// The ring that holds the cells of a floating layer: the common ground and a 1 pt rim.
+    func ring() -> some View {
+        groundGlass(in: RoundedRectangle(cornerRadius: Radius.ring, style: .continuous), rim: true)
+    }
+
+    /// The one ground of every layer (panel, Ask window, library window, search palette): Liquid Glass tinted with
+    /// `Palette.groundTint` over a veil, so it is the same depth on any background. With Reduce Transparency on the
+    /// veil is not drawn and the system's own fallback stays as it was.
+    func groundGlass(in shape: some InsettableShape, rim: Bool = false) -> some View {
+        modifier(GroundGlass(shape: shape, rim: rim))
+    }
 }
 
-private struct RingGlass: ViewModifier {
-    @Environment(\.colorScheme) private var scheme
+/// The one place that decides Reduce Transparency for the grounds and cells: the system setting, or in debug builds
+/// `NAB_REDUCE_TRANSPARENCY=1` to force that path without touching the setting.
+struct ReducedTransparency: DynamicProperty {
+    @Environment(\.accessibilityReduceTransparency) private var system
+
+    var isOn: Bool { system || Self.forced }
+
+    static let forced: Bool = {
+        #if DEBUG
+            ProcessInfo.processInfo.environment["NAB_REDUCE_TRANSPARENCY"] == "1"
+        #else
+            false
+        #endif
+    }()
+}
+
+private struct GroundGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let rim: Bool
+    private let transparency = ReducedTransparency()
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.ring, style: .continuous)
         content
-            .glassEffect(.regular.tint(scheme == .dark ? .black.opacity(0.24) : .white.opacity(0.34)), in: shape)
-            .overlay(shape.strokeBorder(Palette.rim, lineWidth: 1))
+            .glassEffect(.regular.tint(Palette.groundTint), in: shape)
+            .background { if !transparency.isOn { shape.fill(Palette.groundVeil) } }
+            .overlay { if rim { shape.strokeBorder(Palette.rim, lineWidth: 1) } }
     }
 }
 
 // MARK: Library surfaces
 
 extension View {
-    /// The library window's ground: Liquid Glass with the panel ring's tint, the desktop showing through. With
-    /// Reduce Transparency on it is the solid window color.
+    /// The library window's ground: the common ground with a window frame. With Reduce Transparency on it is the
+    /// solid window color.
     func libraryGround() -> some View { modifier(LibraryGround()) }
 
     /// A region of a library page, a glass cell like the panel's. `reading` adds the reading tint behind long text.
@@ -42,18 +69,22 @@ extension View {
 }
 
 private struct LibraryGround: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private let transparency = ReducedTransparency()
 
     func body(content: Content) -> some View {
         content.background {
             Group {
-                if reduceTransparency {
+                if transparency.isOn {
                     Rectangle().fill(Palette.window)
                 } else {
-                    Color.clear.glassEffect(.regular.tint(Palette.groundTint), in: .rect)
+                    Color.clear.groundGlass(in: .rect)
                 }
             }
             .ignoresSafeArea()
+        }
+        .overlay {
+            // The window's 1 pt frame, so the ground does not melt into the desktop.
+            Rectangle().strokeBorder(Palette.rim, lineWidth: 1).ignoresSafeArea().allowsHitTesting(false)
         }
     }
 }
@@ -61,11 +92,11 @@ private struct LibraryGround: ViewModifier {
 private struct LibraryCell: ViewModifier {
     let reading: Bool
     let radius: CGFloat
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private let transparency = ReducedTransparency()
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if reduceTransparency {
+        if transparency.isOn {
             content
                 .clipShape(shape)
                 .background(Palette.surface, in: shape)
@@ -74,6 +105,7 @@ private struct LibraryCell: ViewModifier {
             content
                 .clipShape(shape)
                 .glassEffect(reading ? .regular.tint(Palette.readingTint) : .regular, in: shape)
+                .background(Palette.raised, in: shape)
         }
     }
 }
