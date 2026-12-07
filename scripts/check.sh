@@ -1,5 +1,6 @@
 #!/bin/bash
 # The gate CI runs: formatting, a build that treats warnings as errors, then every test. Does not launch the app.
+# NAB_JOBS caps the parallel compile jobs (swift -j); unset, swift picks its own.
 set -euo pipefail
 cd -P "$(dirname "$0")/.."
 logs="$(mktemp -d "${TMPDIR:-/tmp}/nab-check.XXXXXX")"
@@ -10,7 +11,7 @@ if ! swift format lint --strict -r Sources Tests >"$logs/format.log" 2>&1; then
     echo "CHECK: FORMAT — run scripts/format.sh" >&2
     exit 1
 fi
-if ! swift build -Xswiftc -warnings-as-errors >"$logs/build.log" 2>&1; then
+if ! swift build -Xswiftc -warnings-as-errors ${NAB_JOBS:+-j "$NAB_JOBS"} >"$logs/build.log" 2>&1; then
     cat "$logs/build.log"
     echo "CHECK: BUILD FAILED" >&2
     exit 1
@@ -20,7 +21,7 @@ if grep -q 'warning:' "$logs/build.log"; then
     echo "CHECK: BUILD WARNINGS" >&2
     exit 1
 fi
-if ! swift test -Xswiftc -warnings-as-errors >"$logs/test.log" 2>&1; then
+if ! swift test -Xswiftc -warnings-as-errors ${NAB_JOBS:+-j "$NAB_JOBS"} >"$logs/test.log" 2>&1; then
     cat "$logs/test.log"
     echo "CHECK: TESTS FAILED" >&2
     exit 1

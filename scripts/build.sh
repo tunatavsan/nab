@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Builds dist/Nab.app (release). --run relaunches it; --install replaces /Applications/Nab.app
 # with the new bundle, registers it with LaunchServices and opens it. NAB_SIGN_IDENTITY overrides the signing
-# identity; a stable identity keeps the Automation permission across rebuilds.
+# identity; a stable identity keeps the Automation permission across rebuilds. NAB_JOBS caps the parallel compile jobs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build -c release --product NabApp
-swift build -c release --product nab
+swift build -c release --product NabApp ${NAB_JOBS:+-j "$NAB_JOBS"}
+swift build -c release --product nab ${NAB_JOBS:+-j "$NAB_JOBS"}
 BIN="$(swift build -c release --show-bin-path)"
 
 APP=dist/Nab.app
