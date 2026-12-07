@@ -180,6 +180,15 @@ enum Radius {
     static let composer: CGFloat = 26
 }
 
+/// The key hints under a field (T2.5): 18 pt caps, 24 pt row, 18 pt between hints, 6 pt between a key and its label.
+enum HintMetrics {
+    static let height: CGFloat = 24
+    static let capHeight: CGFloat = 20
+    static let pairSpacing: CGFloat = 18
+    static let keyLabelSpacing: CGFloat = 6
+    static let capSpacing: CGFloat = 3
+}
+
 /// Fixed geometry of the menu bar panel, so its height is known before SwiftUI lays it out and the
 /// window can grow downward in one step.
 enum PanelMetrics {

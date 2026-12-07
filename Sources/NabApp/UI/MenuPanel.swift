@@ -629,11 +629,8 @@ private struct AnswerRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 3) {
-                    KeyCap("⌘")
-                    KeyCap("\(number)")
-                }
-                .opacity(PanelMetrics.hintOpacity)
+                KeyCapGroup(["⌘", "\(number)"])
+                    .opacity(PanelMetrics.hintOpacity)
             }
             .padding(.horizontal, 2)
             .padding(.vertical, 4)

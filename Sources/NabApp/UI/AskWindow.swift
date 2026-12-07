@@ -977,29 +977,21 @@ struct AskView: View {
                 .font(Typeface.meta)
                 .foregroundStyle(Palette.inkSecondary)
                 .frame(maxWidth: .infinity)
-                .frame(height: 20)
+                .frame(height: HintMetrics.height)
                 .accessibilityLabel(notice)
         } else {
             let hints = AskScope.hints(
                 chatIsEmpty: chatIsEmpty, scopePickerVisible: scopePickerVisible, busy: busy, hasRecords: hasRecords,
                 hasAnswer: hasAnswer)
-            HStack(spacing: 16) {
-                ForEach(hints, id: \.key) { hint($0.key, $0.label) }
-                if busy {
-                    Text("Keeps writing after you close").font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 20)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(hints.map(\.spoken).joined(separator: " "))
-        }
-    }
-
-    private func hint(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 4) {
-            Text(key).font(Typeface.mono).foregroundStyle(Palette.ink)
-            Text(label).font(Typeface.meta).foregroundStyle(Palette.inkSecondary)
+            // The note about keeping on writing is the first thing a narrow row loses.
+            let items =
+                hints.map { HintItem(key: $0.key, label: $0.label, priority: HintFit.askPriority($0.key)) }
+                + (busy
+                    ? [HintItem(key: nil, label: "Keeps writing after you close", priority: HintFit.askOrder.count + 1)]
+                    : [])
+            HintRow(items: items)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(hints.map(\.spoken).joined(separator: " "))
         }
     }
 }

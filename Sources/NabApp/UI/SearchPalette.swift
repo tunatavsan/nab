@@ -236,12 +236,14 @@ struct SearchPalette: View {
     }
 
     private func footer(selected: PaletteRow?) -> some View {
-        HStack(spacing: 16) {
-            hint("↑↓", "Move")
-            hint("↵", "Open")
-            hint("⌘↵", cmdReturnHint(selected))
-            hint("⌘C", "Copy the selection")
-        }
+        HintRow(
+            items: [
+                HintItem(key: "↑↓", label: "Move", priority: 1),
+                HintItem(key: "↵", label: "Open", priority: 0),
+                HintItem(key: "⌘↵", label: cmdReturnHint(selected), priority: 2),
+                HintItem(key: "⌘C", label: "Copy the selection", priority: 3),
+            ]
+        )
         .frame(maxWidth: .infinity)
         .frame(height: 36)
         .overlay(alignment: .top) { Divider().overlay(Palette.line) }
@@ -255,13 +257,6 @@ struct SearchPalette: View {
         case .transcript: return "Play from here"
         case .showAll, .nabLink, .settings: return "Open"
         case .video, .chat: return "Ask AI about the selection"
-        }
-    }
-
-    private func hint(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 5) {
-            Text(key).font(Typeface.mono).foregroundStyle(Palette.inkSecondary)
-            Text(label).font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
         }
     }
 

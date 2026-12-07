@@ -236,4 +236,51 @@ import Testing
         #expect(AskLayout.strip(writing: ["cur"], unseen: ["cur"], current: "cur").rows.isEmpty)
         #expect(AskLayout.strip(writing: [], unseen: ["a", "b", "c", "d"], current: "x").more == 2)
     }
+
+    // MARK: Hint fit
+
+    @Test func aWideRowKeepsEveryHint() {
+        let kept = HintFit.keep(widths: [60, 80, 90], priorities: [0, 1, 2], available: 300, spacing: 18)
+        #expect(kept == [0, 1, 2])
+        #expect(HintFit.keep(widths: [60, 80, 90], priorities: [0, 1, 2], available: 266, spacing: 18) == [0, 1, 2])
+    }
+
+    @Test func aMediumRowDropsTheLeastImportantHintFirst() {
+        // Display order is not priority order: the middle hint matters least here.
+        let widths: [CGFloat] = [60, 80, 90, 70]
+        let priorities = [0, 3, 1, 2]
+        #expect(HintFit.keep(widths: widths, priorities: priorities, available: 300, spacing: 18) == [0, 2, 3])
+        #expect(HintFit.keep(widths: widths, priorities: priorities, available: 250, spacing: 18) == [0, 2])
+    }
+
+    @Test func aNarrowRowKeepsTheMostImportantHintAndNeverNone() {
+        let widths: [CGFloat] = [60, 80, 90]
+        #expect(HintFit.keep(widths: widths, priorities: [2, 1, 0], available: 100, spacing: 18) == [2])
+        #expect(HintFit.keep(widths: widths, priorities: [2, 1, 0], available: 10, spacing: 18) == [2])
+        #expect(HintFit.keep(widths: [], priorities: [], available: 10, spacing: 18).isEmpty)
+    }
+
+    @Test func equalPrioritiesDropTheLaterHintFirst() {
+        #expect(HintFit.keep(widths: [50, 50, 50], priorities: [1, 1, 1], available: 120, spacing: 18) == [0, 1])
+    }
+
+    @Test func askHintsDropInTheDocumentedOrderAtFiveHundredSixtyPoints() {
+        let all = AskScope.hints(
+            chatIsEmpty: true, scopePickerVisible: true, busy: true, hasRecords: true, hasAnswer: true)
+        let priorities = all.map { HintFit.askPriority($0.key) }
+        #expect(HintFit.askOrder == ["esc", "⌘.", "⌘↩", "⇥", "⌘P", "⌘O", "⌘C"])
+        // Each hint 100 pt wide: 560 pt holds five with 18 pt gaps (five need 590, four need 472).
+        let kept = HintFit.keep(widths: all.map { _ in 100 }, priorities: priorities, available: 560, spacing: 18)
+        #expect(kept.map { all[$0].key } == ["⌘↩", "⇥", "esc", "⌘."])
+    }
+
+    @Test func aKeyIsSplitIntoCaps() {
+        #expect(HintFit.caps(of: "esc") == ["esc"])
+        #expect(HintFit.caps(of: "⇥") == ["⇥"])
+        #expect(HintFit.caps(of: "↑↓") == ["↑↓"])
+        #expect(HintFit.caps(of: "⌘P") == ["⌘", "P"])
+        #expect(HintFit.caps(of: "⌘.") == ["⌘", "."])
+        #expect(HintFit.caps(of: "⌘↩") == ["⌘", "↩"])
+        #expect(HintFit.caps(of: "⌘") == ["⌘"])
+    }
 }
