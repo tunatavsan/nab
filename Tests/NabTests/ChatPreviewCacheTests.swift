@@ -80,7 +80,7 @@ struct ChatPreviewCacheTests {
             answer: "Kaynak **ana** iş parçacığı [2 · 6:12] ve [0:45].")
         let p = ChatPreview(c)
         #expect(p.title == "Animasyon neden takılıyor?")
-        #expect(p.excerpt == "Kaynak ana iş parçacığı ve .")
+        #expect(p.excerpt == "Kaynak ana iş parçacığı ve.")
         #expect(p.cites.map(\.label) == ["2 · 6:12", "0:45"])
         #expect(p.messageCount == 2)
         #expect(p.model == "Sonnet 5.5")

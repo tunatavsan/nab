@@ -61,9 +61,11 @@ public struct ChatPreview: Identifiable, Sendable, Hashable {
         return "Summary · " + name + (count > 1 ? " +\(count - 1)" : "")
     }
 
+    /// Answer text as one plain line: no markdown marks, and no timestamps, each taken out with the space before it so
+    /// that no space is left in front of the punctuation that followed it.
     static func plain(_ text: String) -> String {
         var result = text.replacing(
-            /\[(?:\d{1,2}\s*[·,]?\s+)?\d{1,2}(?::\d{2}){1,2}(?:\s*[–—-]\s*\d{1,2}(?::\d{2}){1,2})?\]/, with: "")
+            /\s*\[(?:\d{1,2}\s*[·,]?\s+)?\d{1,2}(?::\d{2}){1,2}(?:\s*[–—-]\s*\d{1,2}(?::\d{2}){1,2})?\]/, with: "")
         result = result.replacing(/[*_`#>]+/, with: "")
         result = result.replacing(/\s+/, with: " ")
         return result.trimmingCharacters(in: .whitespacesAndNewlines)

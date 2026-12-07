@@ -96,7 +96,7 @@ struct ThreadLayoutTests {
         let moments = ThreadLayout.moments(in: [
             answer("He starts with the **setup** [12:40]. Then the proof comes at [3:05]. Done.")
         ])
-        #expect(moments.map(\.sentence) == ["Then the proof comes at .", "He starts with the setup ."])
+        #expect(moments.map(\.sentence) == ["Then the proof comes at.", "He starts with the setup."])
     }
 
     @Test func aCitationAfterTheFullStopBelongsToTheSentenceBeforeIt() {
@@ -111,7 +111,17 @@ struct ThreadLayoutTests {
 
     @Test func aTimestampIsListedOnceWithItsFirstSentence() {
         let moments = ThreadLayout.moments(in: [answer("Alpha [1:00]."), answer("Beta [1:00]. Gamma [2:00].")])
-        #expect(moments.map(\.sentence) == ["Alpha .", "Gamma ."])
+        #expect(moments.map(\.sentence) == ["Alpha.", "Gamma."])
+    }
+
+    @Test func aSentenceKeepsNoSpaceWhereItsTimestampsWere() {
+        let moments = ThreadLayout.moments(in: [
+            answer("Setup: tick the PATH box [6:12]. Haiku leads [2:40] [7:22] on the same tasks.")
+        ])
+        #expect(
+            moments.map(\.sentence) == [
+                "Haiku leads on the same tasks.", "Setup: tick the PATH box.", "Haiku leads on the same tasks.",
+            ])
     }
 
     @Test func failedAndEmptyAnswersAddNothing() {
