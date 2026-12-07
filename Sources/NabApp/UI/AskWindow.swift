@@ -1193,8 +1193,9 @@ private struct RecentMenu: View {
 
     @ViewBuilder private func label(_ row: ChatPreview, byID: [String: Entry]) -> some View {
         let title = AskLayout.clipped(PreviewRow.title(of: row), to: 52)
-        let second = PreviewRow.secondLine(
-            name: PreviewRow.recordName(of: row.entryIDs, in: byID), when: PreviewRow.when(row.updatedAt))
+        let record = PreviewRow.recordName(of: row.entryIDs, in: byID)
+        let second = PreviewRow.secondLine(name: record.name, more: record.more, when: PreviewRow.when(row.updatedAt))
+            .text
         let state = assistant.streaming.contains(row.id) ? "… " : (assistant.unseen.contains(row.id) ? "● " : "")
         let covers = PreviewRow.covers(of: row.entryIDs, in: byID)
         if let image = PreviewImage.render(covers: covers, scheme: scheme) {

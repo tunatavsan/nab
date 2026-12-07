@@ -44,16 +44,32 @@ import Testing
     }
 
     @Test func recordNameCountsTheRest() {
-        #expect(PreviewRow.recordName(firstName: "Learn Python", count: 1, counted: "1 video") == "Learn Python")
-        #expect(PreviewRow.recordName(firstName: "Learn Python", count: 3, counted: "3 videos") == "Learn Python +2")
-        #expect(PreviewRow.recordName(firstName: "  ", count: 3, counted: "3 videos") == "3 videos")
-        #expect(PreviewRow.recordName(firstName: nil, count: 1, counted: "1 video") == "1 video")
+        let one = PreviewRow.recordName(firstName: "Learn Python", count: 1, counted: "1 video")
+        #expect(one.name == "Learn Python" && one.more == 0)
+        let three = PreviewRow.recordName(firstName: "Learn Python", count: 3, counted: "3 videos")
+        #expect(three.name == "Learn Python" && three.more == 2)
+        let blank = PreviewRow.recordName(firstName: "  ", count: 3, counted: "3 videos")
+        #expect(blank.name == "3 videos" && blank.more == 0)
+        let unnamed = PreviewRow.recordName(firstName: nil, count: 1, counted: "1 video")
+        #expect(unnamed.name == "1 video" && unnamed.more == 0)
     }
 
     @Test func secondLineNamesTheRecordAndWhen() {
-        #expect(PreviewRow.secondLine(name: "Learn Python", when: "5 min. ago") == "Learn Python · 5 min. ago")
-        #expect(PreviewRow.secondLine(name: "Learn Python", when: nil, status: "Writing") == "Writing · Learn Python")
+        #expect(PreviewRow.secondLine(name: "Learn Python", when: "5 min. ago").text == "Learn Python · 5 min. ago")
+        #expect(PreviewRow.secondLine(name: "Learn Python", more: 2, when: "now").text == "Learn Python +2 · now")
         #expect(
-            PreviewRow.secondLine(name: "Learn Python", when: "now", status: "Failed") == "Failed · Learn Python · now")
+            PreviewRow.secondLine(name: "Learn Python", when: nil, status: "Writing").text == "Writing · Learn Python")
+        #expect(
+            PreviewRow.secondLine(name: "Learn Python", when: "now", status: "Failed").text
+                == "Failed · Learn Python · now")
+    }
+
+    /// The row cuts the head short, never the tail: a long first name cannot hide "+2" or when.
+    @Test func theCountAndTheTimeAreNeverInThePartThatIsCutShort() {
+        let line = PreviewRow.secondLine(
+            name: "Learn Python - Full Course for Beginners [Tutorial]", more: 2, when: "1 min. ago", status: "Writing")
+        #expect(line.head == "Writing · Learn Python - Full Course for Beginners [Tutorial]")
+        #expect(line.tail == " +2 · 1 min. ago")
+        #expect(PreviewRow.secondLine(name: "Learn Python", when: nil).tail.isEmpty)
     }
 }

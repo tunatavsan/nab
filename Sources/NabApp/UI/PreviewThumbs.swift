@@ -47,7 +47,7 @@ extension PreviewRow {
     }
 
     /// The record a chat is about, named as its second line starts.
-    @MainActor static func recordName(of entryIDs: [String], in byID: [String: Entry]) -> String {
+    @MainActor static func recordName(of entryIDs: [String], in byID: [String: Entry]) -> (name: String, more: Int) {
         let entries = entryIDs.compactMap { byID[$0] }
         return recordName(
             firstName: entryIDs.first.flatMap { byID[$0]?.title }, count: entryIDs.count,

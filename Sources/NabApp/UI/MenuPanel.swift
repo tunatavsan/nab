@@ -499,7 +499,7 @@ struct PanelAnswer: Identifiable, Equatable {
     let id: String
     let entryIDs: [String]
     let title: String
-    let subtitle: String
+    let subtitle: PreviewRow.SecondLine
     let phase: PanelLayout.AnswerPhase
     /// The covers of the records the row's preview shows.
     let covers: [[URL]]
@@ -529,10 +529,11 @@ extension Assistant {
                 case .failed: "Failed"
                 case .unseen, .read: nil
                 }
+            let record = PreviewRow.recordName(of: preview.entryIDs, in: byID)
             return PanelAnswer(
                 id: chat, entryIDs: preview.entryIDs, title: PreviewRow.title(of: preview),
                 subtitle: PreviewRow.secondLine(
-                    name: PreviewRow.recordName(of: preview.entryIDs, in: byID),
+                    name: record.name, more: record.more,
                     when: phase == .writing ? nil : PreviewRow.when(preview.updatedAt), status: status),
                 phase: phase, covers: PreviewRow.covers(of: preview.entryIDs, in: byID))
         }
@@ -691,10 +692,14 @@ private struct AnswerRow: View {
                         .font(Typeface.button)
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
-                    Text(answer.subtitle)
-                        .font(Typeface.meta)
-                        .foregroundStyle(answer.phase == .failed ? Palette.error : Palette.inkTertiary)
-                        .lineLimit(1)
+                    // The name gives way; "+N" and when stay whole.
+                    HStack(spacing: 0) {
+                        Text(answer.subtitle.head).truncationMode(.tail)
+                        Text(answer.subtitle.tail).fixedSize()
+                    }
+                    .font(Typeface.meta)
+                    .foregroundStyle(answer.phase == .failed ? Palette.error : Palette.inkTertiary)
+                    .lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 marker.frame(width: PanelMetrics.markerWidth)
@@ -712,7 +717,7 @@ private struct AnswerRow: View {
         .buttonStyle(PressableStyle(scale: 0.98))
         .onHover { over in withAnimation(Motion.snap) { hovering = over } }
         .help(answer.title)
-        .accessibilityLabel("\(answer.title), \(answer.subtitle)")
+        .accessibilityLabel("\(answer.title), \(answer.subtitle.text)")
         .accessibilityHint("Opens the chat")
     }
 
