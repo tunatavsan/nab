@@ -1,4 +1,5 @@
 import AppKit
+import NabCore
 import SwiftUI
 
 /// A borderless, transparent panel for SwiftUI content that draws its own glass. It never activates
@@ -79,6 +80,9 @@ final class FloatingPanel: NSPanel {
         setFrameOrigin(NSPoint(x: visible.midX - frame.width / 2, y: visible.maxY - offset - frame.height))
     }
 
+    /// The top left corner, in screen coordinates.
+    var topLeft: NSPoint { NSPoint(x: frame.minX, y: frame.maxY) }
+
     /// Sizes the panel to its content's fitting size, keeping the top edge where it is.
     func fitContent() {
         let size = host.fittingSize
@@ -96,11 +100,16 @@ final class FloatingPanel: NSPanel {
         return true
     }
 
-    /// Changes height in one step, keeping the top edge where it is.
+    /// Changes height in one step, keeping the top edge where it is, unless the bottom would go below the screen's
+    /// visible frame: then the whole panel moves up by what is missing.
     func setHeight(_ height: CGFloat) {
         guard abs(frame.height - height) > 0.5 else { return }
         var next = frame
-        next.origin.y = frame.maxY - height
+        var top = frame.maxY
+        if let visible = (screen ?? NSScreen.main)?.visibleFrame {
+            top = AskLayout.fittedTop(top: top, height: height, visibleMinY: visible.minY, visibleMaxY: visible.maxY)
+        }
+        next.origin.y = top - height
         next.size.height = height
         setFrame(next, display: true, animate: false)
         invalidateShadow()

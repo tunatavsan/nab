@@ -37,6 +37,27 @@ final class AskModel {
     var focusRequest = 0
     /// Shows the provider chooser: a summary was asked for and the user never chose an AI.
     var choosing = false
+    /// The pin (⌘P): an outside click does not take the window away. Resets when the window closes.
+    var isPinned = false
+    /// The window is on screen (not hidden, not stepped aside): announcements are only for what is in front.
+    var onScreen = false
+    /// The visible height of the screen the window is on; the answer area's ceiling follows it.
+    var visibleHeight: CGFloat = 800
+    /// A line that takes the key hints' place for a moment ("Copied", "Wait for the answer…").
+    var notice: String?
+    @ObservationIgnored private var noticeToken = 0
+    /// A scripted or keyed request to move the reading position to an edge; the view acts on a new token.
+    var scrollRequest: (token: Int, edge: Edge)?
+
+    func say(_ text: String, for seconds: Double) {
+        noticeToken += 1
+        let token = noticeToken
+        notice = text
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if self?.noticeToken == token { self?.notice = nil }
+        }
+    }
 
     @ObservationIgnored var cite: (Citation) -> Void = { _ in }
     @ObservationIgnored var openSettings: () -> Void = {}
@@ -45,6 +66,9 @@ final class AskModel {
     @ObservationIgnored var summarize: () -> Void = {}
     @ObservationIgnored var sent: (AskScope, Bool, Int) -> Void = { _, _, _ in }
     @ObservationIgnored var setHeight: (CGFloat) -> Void = { _ in }
+    @ObservationIgnored var togglePin: () -> Void = {}
+    @ObservationIgnored var stop: () -> Void = {}
+    @ObservationIgnored var openRecent: (String) -> Void = { _ in }
 
     var latest: String? { focusID ?? latestID }
     var ids: [String] {
@@ -56,7 +80,14 @@ final class AskModel {
 enum AskMetrics {
     static let width: CGFloat = 700
     static let topOffset: CGFloat = 80
-    static let answerMaxHeight: CGFloat = 360
+    /// What the "+N" badge of a one-line chip row takes.
+    static let chipBadgeWidth: CGFloat = 40
+    static let chipSpacing: CGFloat = 6
+    /// The composer grows to this many lines, then scrolls.
+    static let composerLines = 6
+    /// How long "Copied" and the busy reminder stay in the hints' place.
+    static let copiedNotice: Double = 1.5
+    static let busyNotice: Double = 2
 }
 
 /// A glass panel near the top centre of the screen to ask about the open session or the latest video without
@@ -74,6 +105,11 @@ final class AskWindowController {
     private let openLibrary: ([String]) -> Void
     private let openVideo: (String, TimeInterval) -> Void
     private var monitors: [Any] = []
+    /// Where the window was last put by the user, per screen: the top left corner. In memory only (T2.5).
+    private var remembered: [UInt32: NSPoint] = [:]
+    /// The top left corner the app itself last set; a move that leaves it is the user's.
+    private var placed: NSPoint?
+    private var placing = false
     /// When a timecode was last followed; the clicks that its consequences cause elsewhere do not close the window.
     private var lastCitation: Date?
 
@@ -98,6 +134,14 @@ final class AskWindowController {
         ) {
             AskPill(model: pillModel, assistant: assistant, center: center)
         }
+        panel.title = "Ask Nab"
+        panel.setAccessibilityLabel("Ask Nab")
+        panel.isMovable = true
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: panel, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.panelMoved() }
+        }
         pillModel.open = { [weak self] in self?.handle(.pillClick) }
         pillModel.dismiss = { [weak self] in self?.handle(.pillDismiss) }
         model.cite = { [weak self] in self?.open($0) }
@@ -113,7 +157,10 @@ final class AskWindowController {
             AskScope.sessionMembers(
                 center.session.map { (id: $0.id, hasCapture: $0.capture != nil, reading: $0.phase == .fetching) })
         }
-        model.setHeight = { [weak self] in self?.panel.setHeight($0) }
+        model.setHeight = { [weak self] in self?.resize(to: $0) }
+        model.togglePin = { [weak self] in self?.togglePin() }
+        model.stop = { [weak self] in self?.stopAnswer() }
+        model.openRecent = { [weak self] in self?.openChat($0) }
     }
 
     /// Opens the window. `ids` come from a caller that already knows what to ask about; without them it opens on
@@ -157,7 +204,7 @@ final class AskWindowController {
             return
         }
         // Reopened while closing: `present` cancels the close animation, and the panel stays where it is.
-        if !panel.isVisible { panel.placeTopCenter(offset: AskMetrics.topOffset) }
+        if !panel.isVisible { placeWindow() }
         presentWindow()
     }
 
@@ -171,9 +218,10 @@ final class AskWindowController {
     func handle(_ event: AskEvent) {
         let ids = presence == .window ? model.ids : pillModel.ids
         let context = AskContext(
-            busy: assistant.isStreaming(ids) || assistant.isWaiting(ids), pinned: false,
+            busy: assistant.isStreaming(ids) || assistant.isWaiting(ids), pinned: model.isPinned,
             sinceCitation: lastCitation.map { Date.now.timeIntervalSince($0) })
         let next = AskPresence.next(presence, event, context)
+        UIProbe.log("ask event=\(event) pinned=\(model.isPinned) busy=\(context.busy) next=\(next)")
         guard next != presence else { return }
         switch (presence, next) {
         case (.window, .pill(let phase)): stepAside(phase)
@@ -182,6 +230,7 @@ final class AskWindowController {
             hidePill()
             // The same chat, where the window was: `show()` is not called, so nothing about the scope changes.
             presentWindow()
+            logPlace("pill return")
         case (.pill, .hidden):
             if event == .pillDismiss { assistant.markSeen(Conversation.id(for: pillModel.ids)) }
             hidePill()
@@ -204,8 +253,10 @@ final class AskWindowController {
     func shows(chat: String) -> Bool { presence == .window && Conversation.id(for: model.ids) == chat }
 
     private func presentWindow() {
+        model.onScreen = true
         panel.present(probe: "ask.open")
         panel.makeKey()
+        UIProbe.log("ax title=\(panel.accessibilityTitle() ?? panel.title)")
         model.focusRequest += 1
         install()
         become(.window, chat: model.ids)
@@ -215,6 +266,7 @@ final class AskWindowController {
     private func hideWindow() {
         removeMonitors()
         model.choosing = false
+        model.onScreen = false
         panel.dismiss(probe: "ask.close")
         become(.hidden, chat: model.ids)
     }
@@ -224,6 +276,7 @@ final class AskWindowController {
         let screen = panel.screen
         removeMonitors()
         model.choosing = false
+        model.onScreen = false
         pillModel.ids = model.ids
         pillModel.phase = phase
         panel.dismiss(probe: "ask.close")
@@ -247,6 +300,8 @@ final class AskWindowController {
         let changed = next != presence
         presence = next
         guard changed else { return }
+        // The pin lasts as long as the window does (T2.5).
+        if next == .hidden { model.isPinned = false }
         let name =
             switch next {
             case .hidden: "hidden"
@@ -269,6 +324,24 @@ final class AskWindowController {
             case "pill": handle(.pillClick)
             case "dismiss": handle(.pillDismiss)
             case "summarize": summarizeNow()
+            case "strip":
+                let rows = AskLayout.strip(
+                    writing: assistant.writing, unseen: assistant.unseenChats,
+                    current: Conversation.id(for: model.ids)
+                ).rows
+                if let number = Int(text), rows.indices.contains(number - 1) { openChat(rows[number - 1].chat) }
+            case "pin": togglePin()
+            case "stop": stopAnswer()
+            case "recent":
+                let rows = AskLayout.recent(assistant.previews(entries: center.entries))
+                if let number = Int(text), rows.indices.contains(number - 1) { openChat(rows[number - 1].id) }
+            case "scroll":
+                model.scrollRequest = ((model.scrollRequest?.token ?? 0) + 1, text == "top" ? .top : .bottom)
+            case "move":
+                let delta = text.split(separator: ",").compactMap { Double($0) }
+                if delta.count == 2 {
+                    panel.setFrameOrigin(NSPoint(x: panel.frame.minX + delta[0], y: panel.frame.minY + delta[1]))
+                }
             case "draft": model.draft = text
             case "send":
                 model.draft = text
@@ -383,18 +456,124 @@ final class AskWindowController {
         model.scope = model.scope.toggled(offered: true)
     }
 
+    /// ⌘C copies the last message on screen, a failed or stopped one too, and says so.
     private func copyAnswer() {
         guard
-            let text = assistant.conversation(model.ids)?.messages.last(where: { $0.role == .assistant && !$0.failed }),
-            !text.text.isEmpty
+            let message = assistant.conversation(model.ids)?.messages.last(where: {
+                $0.role == .assistant && !$0.text.isEmpty
+            })
         else { return }
-        Pasteboard.copy(text.text)
+        Pasteboard.copy(message.text)
+        model.say("Copied", for: AskMetrics.copiedNotice)
     }
 
     private func openInLibrary() {
         let ids = model.ids
         close()
         if !ids.isEmpty { openLibrary(ids) }
+    }
+
+    // MARK: Pin, place and chats
+
+    /// ⌘P and the pin button: while pinned, an outside click leaves the window alone.
+    private func togglePin() {
+        model.isPinned.toggle()
+        UIProbe.log("ask pin=\(model.isPinned ? "on" : "off")")
+    }
+
+    /// ⌘. and Stop: ends the answer; a question still held comes back into the field.
+    private func stopAnswer() {
+        let ids = model.ids
+        guard assistant.isStreaming(ids) || assistant.isWaiting(ids) else { return }
+        let returned = assistant.stop(ids)
+        if let returned { model.draft = model.draft.isEmpty ? returned : returned + "\n" + model.draft }
+        UIProbe.log("ask stop returned=\(returned != nil) draft=\(model.draft.count)")
+    }
+
+    /// A chat picked from `Recent`: the window pins its records and stays quiet (no summary starts by itself).
+    private func openChat(_ chat: String) {
+        guard let ids = assistant.entryIDs(ofChat: chat), !ids.isEmpty else { return }
+        model.choosing = false
+        model.pinned = ids
+        model.holdsSummary = true
+        model.lockState.reset()
+        model.focusRequest += 1
+        assistant.markSeen(chat)
+        UIProbe.log("ask recent chat=\(chat) records=\(ids.count)")
+    }
+
+    private static func screenKey(_ screen: NSScreen?) -> UInt32 {
+        (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    /// The screen of the front application's front window (display coordinates from the window list: only owner,
+    /// layer and bounds are read, which needs no permission); nil when Nab itself is in front or nothing matches.
+    private func frontAppScreen() -> NSScreen? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            pid != ProcessInfo.processInfo.processIdentifier,
+            let primary = NSScreen.screens.first?.frame.height,
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]]
+        else { return nil }
+        let frames = NSScreen.screens.map(\.frame)
+        for info in list {
+            guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
+                let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary),
+                bounds.width > 100, bounds.height > 100,
+                let index = AskLayout.screenIndex(ofWindow: bounds, screens: frames, primaryHeight: primary)
+            else { continue }
+            return NSScreen.screens[index]
+        }
+        return nil
+    }
+
+    /// Puts the window where it opens: on the screen of the application in front (the cursor's screen when that is
+    /// not known), at the place the user left it on that screen, or at the top centre.
+    private func placeWindow() {
+        let mouse = NSEvent.mouseLocation
+        let front = frontAppScreen()
+        let screen =
+            front ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? .zero
+        let key = Self.screenKey(screen)
+        let corner = AskLayout.topLeft(
+            remembered: remembered[key], size: panel.frame.size, visible: visible, topOffset: AskMetrics.topOffset)
+        placing = true
+        panel.setFrameTopLeftPoint(corner)
+        placing = false
+        placed = panel.topLeft
+        model.visibleHeight = visible.height
+        UIProbe.log(
+            "ask place screen=\(key) source=\(front == nil ? "cursor" : "front-app") remembered=\(remembered[key] != nil) x=\(Int(corner.x)) top=\(Int(corner.y))"
+        )
+    }
+
+    private func logPlace(_ why: String) {
+        UIProbe.log(
+            "ask place \(why) screen=\(Self.screenKey(panel.screen)) x=\(Int(panel.frame.minX)) top=\(Int(panel.frame.maxY))"
+        )
+    }
+
+    /// The content got taller or shorter: the panel follows, and what that does to its top is not the user's doing.
+    private func resize(to height: CGFloat) {
+        placing = true
+        panel.setHeight(height)
+        placing = false
+        placed = panel.topLeft
+    }
+
+    /// A move that did not come from the app is the user dragging the title: that place is kept for the screen.
+    private func panelMoved() {
+        guard !placing, panel.isVisible, !panel.isClosing else { return }
+        let corner = panel.topLeft
+        if let placed, abs(placed.x - corner.x) < 1, abs(placed.y - corner.y) < 1 { return }
+        placed = corner
+        let key = Self.screenKey(panel.screen)
+        remembered[key] = corner
+        if let visible = panel.screen?.visibleFrame { model.visibleHeight = visible.height }
+        UIProbe.log("ask moved screen=\(key) x=\(Int(corner.x)) top=\(Int(corner.y))")
     }
 
     // MARK: Events
@@ -427,12 +606,17 @@ final class AskWindowController {
     private func handle(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = Int(event.keyCode)
+        // Text being composed (an input method, the accent menu) is the field's: esc, Tab and ⌘↩ go to it.
+        let composing = (panel.firstResponder as? NSTextView)?.hasMarkedText() ?? false
         if flags.isEmpty {
             switch key {
             case kVK_Escape:
+                if composing { return false }
                 handle(.escape)
                 return true
             case kVK_Tab:
+                // Tab switches the scope only while the picker shows; otherwise it moves through the controls.
+                guard model.showsPicker, !composing else { return false }
                 toggleScope()
                 return true
             default: return false
@@ -446,8 +630,22 @@ final class AskWindowController {
         case (kVK_ANSI_O, false):
             openInLibrary()
             return true
+        case (kVK_ANSI_P, false):
+            togglePin()
+            return true
+        case (kVK_ANSI_1, false), (kVK_ANSI_2, false):
+            let rows = AskLayout.strip(
+                writing: assistant.writing, unseen: assistant.unseenChats, current: Conversation.id(for: model.ids)
+            ).rows
+            let index = key == kVK_ANSI_1 ? 0 : 1
+            guard rows.indices.contains(index) else { return false }
+            openChat(rows[index].chat)
+            return true
+        case (kVK_ANSI_Period, false):
+            stopAnswer()
+            return true
         case (kVK_Return, false), (kVK_ANSI_KeypadEnter, false):
-            return summarizeNow()
+            return composing ? false : summarizeNow()
         case (kVK_ANSI_C, false):
             if let field = panel.firstResponder as? NSTextView, field.selectedRange().length > 0 {
                 return NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
@@ -471,22 +669,45 @@ struct AskView: View {
     let assistant: Assistant
     let center: CaptureCenter
     @FocusState private var composing: Bool
-    @State private var answerHeight: CGFloat = 120
+    @State private var selection: TextSelection?
+    /// The height the answer's content wants, and the tallest the area has been while an answer is written.
+    @State private var contentHeight: CGFloat = 120
+    @State private var grown: CGFloat = 0
+    @State private var position = ScrollPosition()
+    /// Whether the reader was at the bottom the last time they stopped scrolling.
+    @State private var followsBottom = true
+    @State private var atBottom = true
+    @State private var scrollLog = 0
+
+    /// What moves the reading position: a new opening, another chat, a new question.
+    private struct ScrollKey: Equatable {
+        var chat: String
+        var open: Int
+        var question: UUID?
+    }
+
+    private struct ScrollMetrics: Equatable {
+        var offset: CGFloat
+        var content: CGFloat
+        var viewport: CGFloat
+        var atBottom: Bool { offset + viewport >= content - 24 }
+    }
 
     var body: some View {
         let ids = model.ids
         let messages = assistant.conversation(ids)?.messages ?? []
-        let busy = assistant.isStreaming(ids)
+        let streaming = assistant.isStreaming(ids)
+        let busy = streaming || assistant.isWaiting(ids)
         VStack(spacing: 8) {
             header(ids)
+            strip(current: Conversation.id(for: ids))
             hairline
-            answerCell(ids, messages: messages, busy: busy)
+            answerCell(ids, messages: messages, streaming: streaming, busy: busy)
             hairline
             composer(ids, busy: busy)
             hints(
-                chatIsEmpty: messages.isEmpty, scopePickerVisible: model.showsPicker,
-                busy: assistant.isStreaming(ids) || assistant.isWaiting(ids), hasRecords: !ids.isEmpty,
-                hasAnswer: messages.contains { $0.role == .assistant && !$0.failed })
+                chatIsEmpty: messages.isEmpty, scopePickerVisible: model.showsPicker, busy: busy,
+                hasRecords: !ids.isEmpty, hasAnswer: messages.contains { $0.role == .assistant && !$0.failed })
         }
         .padding(8)
         .frame(width: AskMetrics.width)
@@ -500,12 +721,29 @@ struct AskView: View {
         .environment(\.openURL, OpenURLAction(handler: cite))
         .task(id: ids) { await assistant.load(ids) }
         .onChange(of: model.focusRequest, initial: true) { composing = true }
+        .onChange(of: busy) { _, now in announce(busy: now, ids: ids) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Ask Nab")
     }
 
     private func cite(_ url: URL) -> OpenURLAction.Result {
         guard let citation = Citation(url: url) else { return AnswerLinks.handle(url) }
         model.cite(citation)
         return .handled
+    }
+
+    /// VoiceOver hears that an answer started, and how it ended; only while the window is in front.
+    private func announce(busy: Bool, ids: [String]) {
+        guard model.onScreen else { return }
+        var text = "Answering"
+        if !busy {
+            guard let last = assistant.conversation(ids)?.messages.last(where: { $0.role == .assistant }) else {
+                return
+            }
+            text = last.failed ? last.text : last.stopped == true ? "Stopped" : "Answer ready"
+        }
+        AccessibilityNotification.Announcement(text).post()
+        UIProbe.log("ask announce=\(text)")
     }
 
     private var hairline: some View {
@@ -519,104 +757,227 @@ struct AskView: View {
         model.latest.flatMap { center.entry($0)?.title }.map(AskScope.shortTitle) ?? "Latest"
     }
 
+    @ViewBuilder private var scopePicker: some View {
+        if model.showsPicker {
+            SegmentedPicker(
+                [
+                    (value: AskScope.session, title: "Session · \(model.sessionIDs.count)"),
+                    (value: AskScope.latest, title: latestTitle),
+                ], selection: $model.scope)
+            Keycap("⇥")
+        }
+    }
+
+    private var chips: some View {
+        HStack(spacing: 8) {
+            RecentMenu(assistant: assistant, center: center, pick: model.openRecent)
+            ModelMenu(assistant: assistant)
+            EffortMenu(assistant: assistant)
+            PinButton(on: model.isPinned, action: model.togglePin)
+        }
+    }
+
     private func header(_ ids: [String]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                if model.showsPicker {
-                    SegmentedPicker(
-                        [
-                            (value: AskScope.session, title: "Session · \(model.sessionIDs.count)"),
-                            (value: AskScope.latest, title: latestTitle),
-                        ], selection: $model.scope)
-                    Keycap("⇥")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    scopePicker
+                    Spacer(minLength: 0)
+                    chips
                 }
-                Spacer(minLength: 0)
-                ModelMenu(assistant: assistant)
-                EffortMenu(assistant: assistant)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        scopePicker
+                        Spacer(minLength: 0)
+                    }
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        chips
+                    }
+                }
             }
             let videos = ids.compactMap { center.entry($0) }
-            if !videos.isEmpty {
-                ChipFlow(spacing: 6) { ForEach(videos) { VideoChip(entry: $0) } }
-            }
+            if !videos.isEmpty { ChipRow(entries: videos) }
         }
         .padding(.init(top: 10, leading: 10, bottom: 12, trailing: 10))
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The window is moved by its header, wherever nothing else is.
+        .background(Color.clear.contentShape(.rect).gesture(WindowDragGesture()))
+    }
+
+    // MARK: Pending answers
+
+    /// Other chats whose answer is being written or waits to be seen: one line each, a click opens it.
+    @ViewBuilder
+    private func strip(current: String) -> some View {
+        let strip = AskLayout.strip(writing: assistant.writing, unseen: assistant.unseenChats, current: current)
+        let _ = UIProbe.state("strip rows", "=\(strip.rows.count)")
+        if !strip.rows.isEmpty {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                ForEach(Array(strip.rows.enumerated()), id: \.element.chat) { index, row in
+                    StripLine(row: row, assistant: assistant, center: center, shortcut: "⌘\(index + 1)") {
+                        model.openRecent(row.chat)
+                    }
+                }
+                if strip.more > 0 {
+                    Text("+\(strip.more)").font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
+                        .padding(.leading, Space.m)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     // MARK: Answer
 
-    private func answerCell(_ ids: [String], messages: [ChatMessage], busy: Bool) -> some View {
-        ScrollView {
+    private func answerCell(_ ids: [String], messages: [ChatMessage], streaming: Bool, busy: Bool) -> some View {
+        let ceiling = AskLayout.ceiling(visibleHeight: model.visibleHeight)
+        let height = AskLayout.answerHeight(content: contentHeight, previous: grown, busy: busy, ceiling: ceiling)
+        let follows = AskLayout.scrollTarget(.contentGrew, streaming: busy, followsBottom: followsBottom) == .bottom
+        let key = ScrollKey(
+            chat: Conversation.id(for: ids), open: model.focusRequest,
+            question: messages.last { $0.role == .user }?.id)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                answerContent(ids, messages: messages, busy: busy)
+                answerContent(ids, messages: messages, streaming: streaming)
             }
+            .scrollTargetLayout()
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
             } action: {
-                answerHeight = $0
+                contentHeight = $0
             }
         }
-        .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .scrollPosition($position)
+        .defaultScrollAnchor(follows ? .bottom : nil, for: .sizeChanges)
         .scrollIndicators(.automatic)
-        .frame(height: min(answerHeight, AskMetrics.answerMaxHeight))
+        .frame(height: height)
         .animation(Motion.settle, value: messages.count)
+        .onChange(of: height) { _, now in
+            grown = now
+            UIProbe.log("ask height=\(Int(now)) content=\(Int(contentHeight)) ceiling=\(Int(ceiling)) busy=\(busy)")
+        }
+        .onChange(of: key.chat) { grown = 0 }
+        .onChange(of: key, initial: true) { old, now in
+            let event: AskLayout.ScrollEvent = old.chat == now.chat && old.open == now.open ? .questionAdded : .opened
+            if AskLayout.scrollTarget(event, streaming: busy, followsBottom: followsBottom) == .lastQuestion {
+                scroll(to: now.question)
+            }
+        }
+        .onChange(of: model.scrollRequest?.token) {
+            guard let request = model.scrollRequest else { return }
+            position.scrollTo(edge: request.edge)
+        }
+        .onScrollGeometryChange(for: ScrollMetrics.self) {
+            ScrollMetrics(
+                offset: $0.contentOffset.y, content: $0.contentSize.height, viewport: $0.containerSize.height)
+        } action: { _, now in
+            atBottom = now.atBottom
+            logScroll(now)
+        }
+        .onScrollPhaseChange { _, now in
+            if now == .idle { followsBottom = atBottom }
+        }
+    }
+
+    /// Puts the top of the last question at the top of the area (the top of the chat when there is none).
+    private func scroll(to question: UUID?) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            UIProbe.log("ask scroll-to question=\(question?.uuidString.prefix(8) ?? "none")")
+            if let question { position.scrollTo(id: question, anchor: .top) } else { position.scrollTo(edge: .top) }
+            try? await Task.sleep(for: .milliseconds(120))
+            followsBottom = atBottom
+        }
+    }
+
+    /// Debug builds: where the reading position settled, once it has been still for a moment.
+    private func logScroll(_ metrics: ScrollMetrics) {
+        #if DEBUG
+            scrollLog += 1
+            let token = scrollLog
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard token == scrollLog else { return }
+                UIProbe.log(
+                    "ask scroll offset=\(Int(metrics.offset)) content=\(Int(metrics.content)) viewport=\(Int(metrics.viewport)) bottom=\(metrics.atBottom)"
+                )
+            }
+        #endif
     }
 
     @ViewBuilder
-    private func answerContent(_ ids: [String], messages: [ChatMessage], busy: Bool) -> some View {
+    private func answerContent(_ ids: [String], messages: [ChatMessage], streaming: Bool) -> some View {
+        let question = assistant.waitingQuestion(ids)
         if ids.isEmpty {
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text("Nothing to ask about yet").font(Typeface.heading).foregroundStyle(Palette.ink)
                 Text("Nab a link, then ask about it here.")
                     .font(Typeface.body).foregroundStyle(Palette.inkTertiary)
             }
-        } else if let answer = messages.last(where: { $0.role == .assistant }) {
-            let question = messages.last { $0.role == .user }
-            ForEach(AskScope.notes(in: messages), id: \.self) { note in
-                Text(note).font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
+        } else if !messages.isEmpty || question != nil {
+            let lastAnswer = messages.last { $0.role == .assistant }?.id
+            ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                turn(
+                    message, isLast: index == messages.count - 1,
+                    next: messages.indices.contains(index + 1) ? messages[index + 1] : nil,
+                    showsActions: message.id == lastAnswer, ids: ids, streaming: streaming)
             }
-            Text(
-                AskScope.heading(
-                    summary: question?.isSummaryRequest ?? false, question: question?.text,
-                    tally: Tally(ids.compactMap { center.entry($0) }),
-                    title: ids.count == 1 ? center.entry(ids[0])?.title : nil)
-            )
-            .font(Typeface.label)
-            .tracking(0.3)
-            .foregroundStyle(Palette.inkSecondary)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
-            MessageView(
-                message: answer, isLast: answer.id == messages.last?.id,
-                streaming: busy && answer.id == messages.last?.id,
-                assistant: assistant, entryIDs: ids, showsActions: false)
-        } else {
-            switch AskScope.emptyState(
-                choosing: model.choosing, providerProblem: assistant.client.problem != nil,
-                waiting: assistant.isWaiting(ids), busy: busy)
-            {
-            case .chooser:
-                ProviderChooser(
-                    onChosen: {
-                        model.choosing = false
-                        if !model.holdsSummary { model.ensureSummary() }
-                    }, onLater: model.later, problem: assistant.client.problem)
-            case .waiting:
-                ThinkingDots(label: AskScope.waitingLabel)
-            case .reading:
+            if let question {
+                QuestionBubble(text: question)
                 ThinkingDots(
-                    label: AskScope.readingLabel(
-                        transcripts: ids.count { center.entry($0)?.capture?.transcript != nil }, total: ids.count))
-            case .summarize:
-                VStack(alignment: .leading, spacing: Space.m) {
-                    Text("Ask a question below, or start with a summary.")
-                        .font(Typeface.body).foregroundStyle(Palette.inkSecondary)
-                    NabButton("Summarize", kind: .primary) { model.summarize() }
-                }
+                    label: AskLayout.waitingLabel(
+                        titles: ids.filter { center.entry($0)?.phase == .fetching }.compactMap {
+                            center.entry($0)?.title
+                        }))
+            }
+        } else {
+            emptyState(ids, streaming: streaming)
+        }
+    }
+
+    /// One turn of the chat. A failed note just above a question (a record that did not arrive in time) is a quiet
+    /// line, not an error card.
+    @ViewBuilder
+    private func turn(
+        _ message: ChatMessage, isLast: Bool, next: ChatMessage?, showsActions: Bool, ids: [String], streaming: Bool
+    ) -> some View {
+        if message.role == .assistant, message.failed, !isLast, next?.role == .user {
+            Text(message.text).font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
+        } else {
+            MessageView(
+                message: message, isLast: isLast, streaming: streaming && isLast, assistant: assistant,
+                entryIDs: ids, showsActions: showsActions)
+        }
+    }
+
+    @ViewBuilder
+    private func emptyState(_ ids: [String], streaming: Bool) -> some View {
+        switch AskScope.emptyState(
+            choosing: model.choosing, providerProblem: assistant.client.problem != nil,
+            waiting: assistant.isWaiting(ids), busy: streaming)
+        {
+        case .chooser:
+            ProviderChooser(
+                onChosen: {
+                    model.choosing = false
+                    if !model.holdsSummary { model.ensureSummary() }
+                }, onLater: model.later, problem: assistant.client.problem)
+        case .waiting:
+            ThinkingDots(label: AskScope.waitingLabel)
+        case .reading:
+            ThinkingDots(
+                label: AskScope.readingLabel(
+                    transcripts: ids.count { center.entry($0)?.capture?.transcript != nil }, total: ids.count))
+        case .summarize:
+            VStack(alignment: .leading, spacing: Space.m) {
+                Text("Ask a question below, or start with a summary.")
+                    .font(Typeface.body).foregroundStyle(Palette.inkSecondary)
+                NabButton("Summarize", kind: .primary) { model.summarize() }
             }
         }
     }
@@ -626,29 +987,40 @@ struct AskView: View {
     private func composer(_ ids: [String], busy: Bool) -> some View {
         let placeholder = (assistant.conversation(ids)?.messages.isEmpty ?? true) ? "Ask a question" : "Ask a follow-up"
         let canSend = !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !ids.isEmpty
-        return HStack(spacing: 8) {
-            TextField(placeholder, text: $model.draft)
+        return HStack(alignment: .bottom, spacing: 8) {
+            TextField(placeholder, text: $model.draft, selection: $selection, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(Typeface.body)
                 .foregroundStyle(Palette.ink)
+                .lineLimit(1...AskMetrics.composerLines)
                 .focused($composing)
                 .onSubmit { send(ids) }
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.contains(.option) || press.modifiers.contains(.shift) else { return .ignored }
+                    insertLineBreak(into: &model.draft, selection: &selection)
+                    return .handled
+                }
+                .padding(.vertical, 14)
                 .accessibilityLabel(placeholder)
             SendButton(stop: busy, enabled: busy || canSend, size: 32, neutralWhenIdle: true) {
-                busy ? assistant.stop(ids) : send(ids)
+                if busy { model.stop() } else { send(ids) }
             }
+            .padding(.bottom, 8)
         }
         .padding(.leading, 16)
         .padding(.trailing, 8)
-        .frame(height: 48)
+        .frame(minHeight: 48)
         .background(Palette.raised, in: .rect(cornerRadius: Radius.cell, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.cell, style: .continuous).strokeBorder(Palette.line))
     }
 
+    /// Return. While an answer is written or a question waits, the field keeps its text and the hints say why.
     private func send(_ ids: [String]) {
-        guard !assistant.isStreaming(ids), !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        if assistant.isStreaming(ids) || assistant.isWaiting(ids) {
+            model.say("Wait for the answer, or stop it (⌘.)", for: AskMetrics.busyNotice)
             return
         }
+        guard !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let (scope, pinned) = (model.scope, model.pinned != nil)
         if assistant.ask(model.draft, about: ids) {
             model.draft = ""
@@ -659,19 +1031,32 @@ struct AskView: View {
 
     // MARK: Hints
 
+    @ViewBuilder
     private func hints(chatIsEmpty: Bool, scopePickerVisible: Bool, busy: Bool, hasRecords: Bool, hasAnswer: Bool)
         -> some View
     {
-        let hints = AskScope.hints(
-            chatIsEmpty: chatIsEmpty, scopePickerVisible: scopePickerVisible, busy: busy, hasRecords: hasRecords,
-            hasAnswer: hasAnswer)
-        return HStack(spacing: 16) {
-            ForEach(hints, id: \.key) { hint($0.key, $0.label) }
+        if let notice = model.notice {
+            Text(notice)
+                .font(Typeface.meta)
+                .foregroundStyle(Palette.inkSecondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 20)
+                .accessibilityLabel(notice)
+        } else {
+            let hints = AskScope.hints(
+                chatIsEmpty: chatIsEmpty, scopePickerVisible: scopePickerVisible, busy: busy, hasRecords: hasRecords,
+                hasAnswer: hasAnswer)
+            HStack(spacing: 16) {
+                ForEach(hints, id: \.key) { hint($0.key, $0.label) }
+                if busy {
+                    Text("Keeps writing after you close").font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 20)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(hints.map(\.spoken).joined(separator: " "))
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 20)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(hints.map(\.spoken).joined(separator: " "))
     }
 
     private func hint(_ key: String, _ label: String) -> some View {
@@ -682,39 +1067,163 @@ struct AskView: View {
     }
 }
 
-/// Left to right, wrapping to the next line when a chip does not fit.
-private struct ChipFlow: Layout {
-    var spacing: CGFloat
+/// One line of the strip: where the other chat is, and its title.
+private struct StripLine: View {
+    let row: AskLayout.StripRow
+    let assistant: Assistant
+    let center: CaptureCenter
+    let shortcut: String
+    let action: () -> Void
+    @State private var hovering = false
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(subviews, width: proposal.width ?? .infinity).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (subview, frame) in zip(subviews, arrange(subviews, width: bounds.width).frames) {
-            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: .unspecified)
-        }
-    }
-
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> (size: CGSize, frames: [CGRect]) {
-        var frames: [CGRect] = []
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var widest: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
+    var body: some View {
+        let ids = assistant.entryIDs(ofChat: row.chat) ?? []
+        let entries = ids.compactMap { center.entry($0) }
+        let title = entries.count == 1 ? entries[0].title : "\(ids.count) items"
+        let summary = assistant.conversation(ids)?.messages.last { $0.role == .user }?.isSummaryRequest ?? false
+        let state = row.kind == .writing ? "Writing" : (summary ? "Summary ready" : "Answer ready")
+        Button(action: action) {
+            HStack(spacing: Space.s) {
+                if row.kind == .writing {
+                    HStack(spacing: 3) {
+                        ForEach(0..<3, id: \.self) { index in
+                            Circle().fill(Palette.accent).frame(width: 5, height: 5)
+                                .pulsing(low: 0.25, duration: 0.55, delay: Double(index) * 0.18)
+                        }
+                    }
+                } else {
+                    Circle().fill(Palette.accent).frame(width: Space.s, height: Space.s)
+                }
+                Text("\(state) · \(title)")
+                    .font(Typeface.meta)
+                    .foregroundStyle(hovering ? Palette.ink : Palette.inkSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: Space.s)
+                Keycap(shortcut)
             }
-            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-            widest = max(widest, x - spacing)
+            .padding(.horizontal, Space.m)
+            .frame(height: 28)
+            .background(
+                hovering ? Palette.hover : Palette.raised, in: .rect(cornerRadius: Radius.row, style: .continuous)
+            )
+            .contentShape(.rect)
         }
-        return (CGSize(width: widest, height: y + rowHeight), frames)
+        .buttonStyle(.plain)
+        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
+        .accessibilityLabel("\(title), \(state.lowercased())")
+    }
+}
+
+/// The `Recent` chip: the latest chats, newest first, with when they were and what they are doing.
+private struct RecentMenu: View {
+    let assistant: Assistant
+    let center: CaptureCenter
+    let pick: (String) -> Void
+
+    var body: some View {
+        let rows = AskLayout.recent(assistant.previews(entries: center.entries))
+        if !rows.isEmpty {
+            MenuChip(title: "Recent") {
+                ForEach(rows) { row in
+                    Button {
+                        pick(row.id)
+                    } label: {
+                        label(row)
+                    }
+                }
+            }
+            .help("Your latest chats")
+            .onAppear { UIProbe.state("ask recent rows", "=\(rows.count) first=\(rows[0].title)") }
+        }
+    }
+
+    @ViewBuilder private func label(_ row: ChatPreview) -> some View {
+        let when = row.updatedAt.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
+        let text = AskLayout.clipped(row.title, to: 52) + " · " + when
+        if assistant.streaming.contains(row.id) {
+            Label(text, systemImage: "ellipsis")
+        } else if assistant.unseen.contains(row.id) {
+            Label(text, systemImage: "circle.fill")
+        } else {
+            Text(text)
+        }
+    }
+}
+
+/// ⌘P: filled with the accent while the window is pinned.
+private struct PinButton: View {
+    let on: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: on ? "pin.fill" : "pin")
+                .font(Typeface.icon)
+                .foregroundStyle(on ? Palette.onAccent : (hovering ? Palette.ink : Palette.inkSecondary))
+                .frame(width: 28, height: 28)
+                .background(on ? Palette.accent : (hovering ? Palette.controlHover : Palette.control), in: .circle)
+                .overlay(Circle().strokeBorder(on ? Color.clear : Palette.controlBorder))
+                .contentShape(.circle)
+        }
+        .buttonStyle(PressableStyle())
+        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
+        .help(on ? "Unpin (⌘P)" : "Keep the window open (⌘P)")
+        .accessibilityLabel(on ? "Unpin" : "Pin")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The records in scope on one line; those that do not fit are a "+N" badge.
+private struct ChipRow: View {
+    let entries: [Entry]
+    @State private var widths: [String: CGFloat] = [:]
+    @State private var available: CGFloat = 0
+
+    var body: some View {
+        let measured = entries.allSatisfy { widths[$0.id] != nil }
+        let count =
+            measured && available > 0
+            ? AskLayout.visibleChipCount(
+                widths: entries.map { widths[$0.id] ?? 0 }, available: available, spacing: AskMetrics.chipSpacing,
+                badgeWidth: AskMetrics.chipBadgeWidth) : entries.count
+        HStack(spacing: AskMetrics.chipSpacing) {
+            ForEach(entries.prefix(count)) { VideoChip(entry: $0) }
+            if count < entries.count {
+                Text("+\(entries.count - count)")
+                    .font(Typeface.meta)
+                    .foregroundStyle(Palette.inkSecondary)
+                    .frame(width: AskMetrics.chipBadgeWidth, height: 28)
+                    .background(Palette.raised, in: .capsule)
+                    .overlay(Capsule().strokeBorder(Palette.line))
+                    .accessibilityLabel("\(entries.count - count) more")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 28)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            available = $0
+        }
+        .overlay(alignment: .leading) {
+            // The chips' own widths, measured out of sight.
+            HStack(spacing: AskMetrics.chipSpacing) {
+                ForEach(entries) { entry in
+                    VideoChip(entry: entry)
+                        .fixedSize()
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.width
+                        } action: {
+                            widths[entry.id] = $0
+                        }
+                }
+            }
+            .fixedSize()
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 }
 

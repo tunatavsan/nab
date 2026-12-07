@@ -199,7 +199,7 @@ struct ChatView: View {
             EffortMenu(assistant: assistant)
                 .padding(.bottom, 4)
             SendButton(stop: busy, enabled: busy || canSend) {
-                busy ? assistant.stop(entryIDs) : send()
+                if busy { assistant.stop(entryIDs) } else { send() }
             }
         }
         .padding(.leading, 18)
@@ -226,13 +226,7 @@ struct ChatView: View {
 
     /// ⌥Return: a line break at the cursor.
     private func insertNewline() {
-        if let selection, case .selection(let range) = selection.indices {
-            let offset = draft.distance(from: draft.startIndex, to: range.lowerBound)
-            draft.replaceSubrange(range, with: "\n")
-            self.selection = TextSelection(insertionPoint: draft.index(draft.startIndex, offsetBy: offset + 1))
-        } else {
-            draft += "\n"
-        }
+        insertLineBreak(into: &draft, selection: &selection)
     }
 
     /// Links in an answer arrive here, written or selectable: timecodes stay in the app, other links go through
@@ -241,6 +235,51 @@ struct ChatView: View {
         guard let citation = Citation(url: url) else { return AnswerLinks.handle(url) }
         model.open(citation)
         return .handled
+    }
+}
+
+/// ⌥Return in a field: a line break at the cursor, or at the end when nothing is selected.
+func insertLineBreak(into text: inout String, selection: inout TextSelection?) {
+    if let current = selection, case .selection(let range) = current.indices {
+        let offset = text.distance(from: text.startIndex, to: range.lowerBound)
+        text.replaceSubrange(range, with: "\n")
+        selection = TextSelection(insertionPoint: text.index(text.startIndex, offsetBy: offset + 1))
+    } else {
+        text += "\n"
+    }
+}
+
+/// A question as a quiet bubble on the right; a summary request is a label, not the long instruction.
+struct QuestionBubble: View {
+    let text: String
+    var isSummary = false
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 48)
+            Group {
+                if isSummary {
+                    Label {
+                        Text("Summarize")
+                    } icon: {
+                        Image(systemName: "sparkles").foregroundStyle(Palette.accentInk)
+                    }
+                    .font(Typeface.rowTitle)
+                } else {
+                    Text(text).font(Typeface.body).textSelection(.enabled)
+                }
+            }
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(
+                Palette.selected,
+                in: UnevenRoundedRectangle(
+                    topLeadingRadius: Radius.bubble, bottomLeadingRadius: Radius.bubble, bottomTrailingRadius: 4,
+                    topTrailingRadius: Radius.bubble, style: .continuous)
+            )
+            .frame(maxWidth: 440, alignment: .trailing)
+        }
     }
 }
 
@@ -275,31 +314,7 @@ struct MessageView: View {
     }
 
     private var question: some View {
-        HStack {
-            Spacer(minLength: 48)
-            Group {
-                if message.isSummaryRequest {
-                    Label {
-                        Text("Summarize")
-                    } icon: {
-                        Image(systemName: "sparkles").foregroundStyle(Palette.accentInk)
-                    }
-                    .font(Typeface.rowTitle)
-                } else {
-                    Text(message.text).font(Typeface.body).textSelection(.enabled)
-                }
-            }
-            .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(
-                Palette.selected,
-                in: UnevenRoundedRectangle(
-                    topLeadingRadius: Radius.bubble, bottomLeadingRadius: Radius.bubble, bottomTrailingRadius: 4,
-                    topTrailingRadius: Radius.bubble, style: .continuous)
-            )
-            .frame(maxWidth: 440, alignment: .trailing)
-        }
+        QuestionBubble(text: message.text, isSummary: message.isSummaryRequest)
     }
 
     private var answer: some View {
@@ -312,6 +327,9 @@ struct MessageView: View {
                         transcripts: assistant.transcriptCount(entryIDs), total: entryIDs.count))
             } else {
                 MarkdownText(source: message.text, clock: reduceMotion ? nil : clock, active: activeCitation)
+                if message.stopped == true {
+                    Text("Stopped").font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
+                }
             }
             if showsActions, !streaming, !message.failed {
                 HStack(spacing: Space.m) {
@@ -372,7 +390,7 @@ struct ModelMenu: View {
             }
             Button("AI Settings…", action: assistant.openSettings)
         }
-        .help("Model")
+        .help("Applies to every new answer")
     }
 
     /// A provider that is not set up says so and opens Settings; the active provider stays as it is.

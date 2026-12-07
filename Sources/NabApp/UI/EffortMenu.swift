@@ -22,7 +22,7 @@ struct EffortMenu: View {
                     Text("Your custom command ignores effort.")
                 }
             }
-            .help("Reasoning effort")
+            .help("Applies to every new answer")
             .accessibilityLabel("Effort, \(settings.effort.isEmpty ? "default" : settings.effort)")
         }
     }

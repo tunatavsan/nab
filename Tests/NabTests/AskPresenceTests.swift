@@ -137,4 +137,137 @@ import Testing
         #expect(PillText.status(.failed, started: false, summary: true) == "Couldn't answer")
         #expect(PillText.accessibilityLabel(title: "Learn Python", status: "Writing") == "Learn Python, Writing")
     }
+
+    // MARK: Layout
+
+    @Test func theAnswerCeilingFollowsTheScreenBetweenItsBounds() {
+        #expect(AskLayout.ceiling(visibleHeight: 500) == 360)
+        #expect(AskLayout.ceiling(visibleHeight: 1000) == 550)
+        #expect(AskLayout.ceiling(visibleHeight: 1100) == 605)
+        #expect(AskLayout.ceiling(visibleHeight: 1600) == 640)
+    }
+
+    @Test func theAnswerGrowsInStepsAndNeverShrinksWhileBusy() {
+        func busy(_ content: CGFloat, _ previous: CGFloat) -> CGFloat {
+            AskLayout.answerHeight(content: content, previous: previous, busy: true, ceiling: 550)
+        }
+        #expect(busy(100, 0) == 192)
+        #expect(busy(192, 192) == 192)
+        #expect(busy(193, 192) == 288)
+        #expect(busy(120, 288) == 288)
+        #expect(busy(900, 288) == 550)
+    }
+
+    @Test func anIdleAnswerFitsItsContentUpToTheCeiling() {
+        #expect(AskLayout.answerHeight(content: 120, previous: 288, busy: false, ceiling: 550) == 120)
+        #expect(AskLayout.answerHeight(content: 900, previous: 0, busy: false, ceiling: 550) == 550)
+    }
+
+    @Test func aWindowIsPulledUpWhenItsBottomWouldLeaveTheScreen() {
+        // Visible frame 100...900.
+        #expect(AskLayout.fittedTop(top: 800, height: 500, visibleMinY: 100, visibleMaxY: 900) == 800)
+        #expect(AskLayout.fittedTop(top: 500, height: 500, visibleMinY: 100, visibleMaxY: 900) == 600)
+        #expect(AskLayout.fittedTop(top: 1200, height: 500, visibleMinY: 100, visibleMaxY: 900) == 900)
+        #expect(AskLayout.fittedTop(top: 500, height: 2000, visibleMinY: 100, visibleMaxY: 900) == 900)
+    }
+
+    @Test func theReadingPositionRule() {
+        for event in [AskLayout.ScrollEvent.opened, .questionAdded] {
+            #expect(AskLayout.scrollTarget(event, streaming: false, followsBottom: false) == .lastQuestion)
+            #expect(AskLayout.scrollTarget(event, streaming: true, followsBottom: true) == .lastQuestion)
+        }
+        #expect(AskLayout.scrollTarget(.contentGrew, streaming: true, followsBottom: true) == .bottom)
+        #expect(AskLayout.scrollTarget(.contentGrew, streaming: true, followsBottom: false) == .stay)
+        #expect(AskLayout.scrollTarget(.contentGrew, streaming: false, followsBottom: true) == .stay)
+    }
+
+    private func chat(_ id: String, _ age: TimeInterval, messages: Int = 2) -> Conversation {
+        var chat = Conversation(entryIDs: [id])
+        for turn in 0..<messages {
+            chat.messages.append(ChatMessage(role: turn % 2 == 0 ? .user : .assistant, text: "turn \(turn) of \(id)"))
+        }
+        chat.updatedAt = Date(timeIntervalSince1970: 1_000_000 - age)
+        return chat
+    }
+
+    @Test func recentListsTheNewestEightChatsWithMessages() {
+        var chats = (0..<10).map { chat("c\($0)", TimeInterval($0) * 10) }
+        chats.shuffle()
+        chats.append(chat("empty", 0, messages: 0))
+        let ids = AskLayout.recent(chats.map { ChatPreview($0) }).map(\.id)
+        #expect(ids == (0..<8).map { "c\($0)" })
+        #expect(AskLayout.recent([]).isEmpty)
+        #expect(AskLayout.recent([ChatPreview(chat("only", 0))]).map(\.id) == ["only"])
+    }
+
+    @Test func recentKeepsTheGivenOrderForEqualTimes() {
+        let ids = AskLayout.recent(["b", "a", "c"].map { ChatPreview(chat($0, 5)) }).map(\.id)
+        #expect(ids == ["b", "a", "c"])
+    }
+
+    @Test func aLongTitleIsClippedWithAnEllipsis() {
+        #expect(AskLayout.clipped("short", to: 10) == "short")
+        #expect(AskLayout.clipped("exactly ten", to: 11) == "exactly ten")
+        #expect(AskLayout.clipped("a title that is far too long", to: 10) == "a title t…")
+    }
+
+    @Test func aWaitingQuestionNamesWhatItWaitsFor() {
+        #expect(AskLayout.waitingLabel(titles: []) == "Waiting for the details")
+        #expect(AskLayout.waitingLabel(titles: ["Learn Python"]) == "Waiting for “Learn Python”")
+        #expect(AskLayout.waitingLabel(titles: ["Learn Python: from zero"]) == "Waiting for “Learn Python”")
+        #expect(AskLayout.waitingLabel(titles: ["a", "b"]) == "Waiting for 2 items")
+    }
+
+    @Test func theChipRowShowsWhatFitsAndLeavesRoomForTheBadge() {
+        func count(_ available: CGFloat, _ widths: [CGFloat] = [100, 100, 100]) -> Int {
+            AskLayout.visibleChipCount(widths: widths, available: available, spacing: 6, badgeWidth: 40)
+        }
+        #expect(count(400) == 3)
+        #expect(count(312) == 3)
+        #expect(count(311) == 2)
+        #expect(count(252) == 2)
+        #expect(count(251) == 1)
+        #expect(count(10) == 1)
+        #expect(count(400, []) == 0)
+    }
+
+    @Test func aWindowIsFoundOnTheScreenItIsMostlyOn() {
+        // Primary 1600×1000 at the origin; a second 1200×800 screen to its right, its bottom aligned with the primary's.
+        let screens = [
+            CGRect(x: 0, y: 0, width: 1600, height: 1000), CGRect(x: 1600, y: 200, width: 1200, height: 800),
+        ]
+        func index(_ window: CGRect) -> Int? {
+            AskLayout.screenIndex(ofWindow: window, screens: screens, primaryHeight: 1000)
+        }
+        #expect(index(CGRect(x: 100, y: 100, width: 800, height: 600)) == 0)
+        #expect(index(CGRect(x: 1700, y: 250, width: 500, height: 400)) == 1)
+        #expect(index(CGRect(x: 1400, y: 300, width: 600, height: 400)) == 1)
+        #expect(index(CGRect(x: 1100, y: 300, width: 600, height: 400)) == 0)
+        #expect(index(CGRect(x: 5000, y: 0, width: 100, height: 100)) == nil)
+        #expect(AskLayout.flipped(CGRect(x: 10, y: 100, width: 50, height: 200), primaryHeight: 1000).minY == 700)
+    }
+
+    @Test func theWindowOpensAtTheTopCentreOrWhereTheUserLeftIt() {
+        let visible = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        let size = CGSize(width: 700, height: 400)
+        let home = AskLayout.topLeft(remembered: nil, size: size, visible: visible, topOffset: 80)
+        #expect(home == CGPoint(x: 450, y: 820))
+        let kept = AskLayout.topLeft(remembered: CGPoint(x: 100, y: 600), size: size, visible: visible, topOffset: 80)
+        #expect(kept == CGPoint(x: 100, y: 600))
+        // A screen that got smaller: the remembered place is pulled back in.
+        let pulled = AskLayout.topLeft(
+            remembered: CGPoint(x: 1500, y: 100), size: size, visible: visible, topOffset: 80)
+        #expect(pulled == CGPoint(x: 900, y: 400))
+    }
+
+    @Test func theStripListsOtherChatsWritingFirstThenUnseen() {
+        let strip = AskLayout.strip(writing: ["w1", "cur", "w2"], unseen: ["u1", "w1", "cur"], current: "cur")
+        #expect(strip.rows == [.init(chat: "w1", kind: .writing), .init(chat: "w2", kind: .writing)])
+        #expect(strip.more == 1)
+        let ready = AskLayout.strip(writing: [], unseen: ["u1"], current: "cur")
+        #expect(ready.rows == [.init(chat: "u1", kind: .ready)])
+        #expect(ready.more == 0)
+        #expect(AskLayout.strip(writing: ["cur"], unseen: ["cur"], current: "cur").rows.isEmpty)
+        #expect(AskLayout.strip(writing: [], unseen: ["a", "b", "c", "d"], current: "x").more == 2)
+    }
 }

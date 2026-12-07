@@ -195,6 +195,12 @@ final class Assistant {
     /// An answer is being written or a question is held: quitting now would lose it (A-10).
     var hasPendingWork: Bool { !streaming.isEmpty || !waiting.isEmpty }
     func isWaiting(_ entryIDs: [String]) -> Bool { waiting[Conversation.id(for: entryIDs)] != nil }
+    /// The question held for a record still being read, as typed; nil when none is held and for a held summary (its
+    /// text is the long instruction, not something the user wrote).
+    func waitingQuestion(_ entryIDs: [String]) -> String? {
+        guard let held = waiting[Conversation.id(for: entryIDs)], !held.isSummaryRequest else { return nil }
+        return held.text
+    }
 
     /// Loads a saved chat the first time its videos are shown.
     func load(_ entryIDs: [String]) async {
@@ -272,8 +278,16 @@ final class Assistant {
         }
     }
 
-    func stop(_ entryIDs: [String]) {
-        tasks[Conversation.id(for: entryIDs)]?.cancel()
+    /// Stops the answer being written, and cancels a question still held for its record. A held question's text
+    /// comes back so the caller can put it in the field again; nil otherwise.
+    @discardableResult
+    func stop(_ entryIDs: [String]) -> String? {
+        let id = Conversation.id(for: entryIDs)
+        let held = waiting[id]
+        if held != nil { waiting[id] = nil }
+        tasks[id]?.cancel()
+        guard let held, !held.isSummaryRequest else { return nil }
+        return held.text
     }
 
     func clear(_ entryIDs: [String]) {
