@@ -21,6 +21,8 @@ public struct ChatPreview: Identifiable, Sendable, Hashable {
     public let title: String
     /// The first words of the last answer, markup and citations removed.
     public let excerpt: String
+    /// The plain text of every answer, oldest first, for the search to look through.
+    public let answers: [String]
     public let cites: [Cite]
     public let messageCount: Int
     public let model: String?
@@ -39,14 +41,25 @@ public struct ChatPreview: Identifiable, Sendable, Hashable {
         let answer = chat.messages.last { $0.role == .assistant && !$0.failed && !$0.text.isEmpty }
         model = answer?.model
         excerpt = Self.plain(answer?.text ?? "")
+        answers = chat.messages.filter { $0.role == .assistant && !$0.failed && !$0.text.isEmpty }
+            .map { Self.plain($0.text) }
         cites = answer.map { Self.cites(in: $0.text) } ?? []
         if let question = chat.messages.first(where: { $0.role == .user && !$0.isSummaryRequest }) {
             title = Self.plain(question.text)
-        } else if chat.entryIDs.count == 1, let name = titleOf(chat.entryIDs[0]) {
-            title = "Summary of \(name)"
         } else {
-            title = "Summary of \(RackText.count(tallyOf(chat.entryIDs)))"
+            title = Self.summaryTitle(
+                firstName: chat.entryIDs.first.flatMap(titleOf), count: chat.entryIDs.count,
+                counted: RackText.count(tallyOf(chat.entryIDs)))
         }
+    }
+
+    /// The title of a summary chat, built from the record names so that two summaries differ: "Summary · Learn
+    /// Python", "Summary · Learn Python +2". Without a name it falls back to what the chat is about.
+    public static func summaryTitle(firstName: String?, count: Int, counted: String) -> String {
+        guard let name = firstName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            return "Summary of \(counted)"
+        }
+        return "Summary · " + name + (count > 1 ? " +\(count - 1)" : "")
     }
 
     static func plain(_ text: String) -> String {
@@ -93,7 +106,7 @@ public final class ChatPreviewCache {
     ) -> ChatPreview {
         let stamp = Stamp(
             updatedAt: chat.updatedAt, messageCount: chat.messages.count,
-            videoTitle: chat.entryIDs.count == 1 ? titleOf(chat.entryIDs[0]) : nil,
+            videoTitle: chat.entryIDs.first.flatMap(titleOf),
             counted: RackText.count(tallyOf(chat.entryIDs)))
         if let hit = stored[chat.id], hit.stamp == stamp { return hit.preview }
         let preview = ChatPreview(chat, titleOf: titleOf, tallyOf: tallyOf)

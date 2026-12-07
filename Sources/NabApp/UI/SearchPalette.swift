@@ -8,6 +8,7 @@ private enum PaletteRow: Identifiable {
     case video(VideoHit)
     case chat(ChatHit)
     case transcript(TranscriptHit)
+    case showAll(SearchGroup, String)
     case nabLink(URL)
     case settings
 
@@ -16,6 +17,7 @@ private enum PaletteRow: Identifiable {
         case .video(let hit): "v:" + hit.id
         case .chat(let hit): "c:" + hit.id
         case .transcript(let hit): "t:" + hit.id
+        case .showAll(let group, _): "s:\(group)"
         case .nabLink: "a:nab"
         case .settings: "a:settings"
         }
@@ -39,6 +41,28 @@ struct SearchPalette: View {
     @State private var results = SearchResults()
     @State private var resultsQuery: String?
     @State private var escapeMonitor: Any?
+    /// Groups opened in full by their "Show all" row; reset when the words change.
+    @State private var expanded: Set<SearchGroup> = []
+
+    #if DEBUG
+        static let probeNotice = Notification.Name("nab.palette.probe")
+
+        /// `lib:palette:<step>` from `NAB_OPEN`: `select:<n>`, `showall:<videos|chats|transcripts>`, `return`,
+        /// `cmdreturn`. They run the same code as the keys do.
+        private func probe(_ step: String, rows: [PaletteRow]) {
+            let parts = step.split(separator: ":").map(String.init)
+            let current = min(selection, max(rows.count - 1, 0))
+            switch parts.first {
+            case "select": selection = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+            case "showall":
+                let group = parts.count > 1 ? parts[1] : ""
+                if let row = rows.first(where: { $0.id == "s:\(group)" }) { open(row) }
+            case "return": if rows.indices.contains(current) { open(rows[current]) }
+            case "cmdreturn": if rows.indices.contains(current) { commandReturn(rows[current]) }
+            default: UIProbe.log("hook unknown=lib:palette:\(step)")
+            }
+        }
+    #endif
 
     private var query: String { model.searchQuery ?? "" }
     private var center: CaptureCenter { model.center }
@@ -46,6 +70,7 @@ struct SearchPalette: View {
     /// What a new search has to start over for: the words, or a library that gained a video or a chat.
     private struct SearchKey: Equatable {
         let query: String
+        let expanded: Set<SearchGroup>
         let entries: Int
         let ready: Int
         let chats: Int
@@ -53,28 +78,35 @@ struct SearchPalette: View {
 
     private var searchKey: SearchKey {
         SearchKey(
-            query: query, entries: center.entries.count, ready: center.entries.count { $0.capture != nil },
+            query: query, expanded: expanded, entries: center.entries.count,
+            ready: center.entries.count { $0.capture != nil },
             chats: model.assistant.conversations.count)
     }
 
     private var groups: [PaletteGroup] {
         let found = results
         var result: [PaletteGroup] = []
+        func showAll(_ group: SearchGroup) -> [PaletteRow] {
+            found.showAllLabel(group).map { [PaletteRow.showAll(group, $0)] } ?? []
+        }
         if !found.videos.isEmpty {
             result.append(
-                PaletteGroup(name: query.isEmpty ? "Recent" : "Saved", rows: found.videos.map(PaletteRow.video))
-            )
+                PaletteGroup(
+                    name: query.isEmpty ? "Recent" : "Saved",
+                    rows: found.videos.map(PaletteRow.video) + showAll(.videos)))
         }
         if !found.chats.isEmpty {
             result.append(
-                PaletteGroup(name: query.isEmpty ? "Recent chats" : "Chats", rows: found.chats.map(PaletteRow.chat)))
+                PaletteGroup(
+                    name: query.isEmpty ? "Recent chats" : "Chats",
+                    rows: found.chats.map(PaletteRow.chat) + showAll(.chats)))
         }
         if !found.transcripts.isEmpty {
             let n = found.transcriptTotal
             result.append(
                 PaletteGroup(
                     name: "In transcripts · \(n) line\(n == 1 ? "" : "s")",
-                    rows: found.transcripts.map(PaletteRow.transcript)))
+                    rows: found.transcripts.map(PaletteRow.transcript) + showAll(.transcripts)))
         }
         var actions: [PaletteRow] = []
         if let clipboardLink { actions.append(.nabLink(clipboardLink)) }
@@ -103,7 +135,7 @@ struct SearchPalette: View {
                 if !rows.isEmpty {
                     list(groups, rows: rows)
                 }
-                footer
+                footer(selected: rows.indices.contains(selection) ? rows[selection] : nil)
             }
             .frame(width: 660)
             .groundGlass(in: .rect(cornerRadius: 22, style: .continuous))
@@ -126,9 +158,17 @@ struct SearchPalette: View {
         }
         .onDisappear(perform: removeEscape)
         .task(id: searchKey) { await search() }
-        .onChange(of: query) { selection = 0 }
+        .onChange(of: query) {
+            selection = 0
+            expanded = []
+        }
         .onChange(of: results) { selection = 0 }
         .onExitCommand { model.searchQuery = nil }
+        #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: Self.probeNotice)) {
+                if let step = $0.object as? String { probe(step, rows: rows) }
+            }
+        #endif
     }
 
     // MARK: Pieces
@@ -195,17 +235,27 @@ struct SearchPalette: View {
         }
     }
 
-    private var footer: some View {
+    private func footer(selected: PaletteRow?) -> some View {
         HStack(spacing: 16) {
             hint("↑↓", "Move")
             hint("↵", "Open")
-            hint("⌘↵", "Ask AI about the selection")
+            hint("⌘↵", cmdReturnHint(selected))
             hint("⌘C", "Copy the selection")
         }
         .frame(maxWidth: .infinity)
         .frame(height: 36)
         .overlay(alignment: .top) { Divider().overlay(Palette.line) }
         .accessibilityHidden(true)
+    }
+
+    /// What ⌘↵ does for the selected line: a transcript line plays from that moment, anything else asks.
+    private func cmdReturnHint(_ row: PaletteRow?) -> String {
+        guard let row else { return "Ask AI about the selection" }
+        switch row {
+        case .transcript: return "Play from here"
+        case .showAll, .nabLink, .settings: return "Open"
+        case .video, .chat: return "Ask AI about the selection"
+        }
     }
 
     private func hint(_ key: String, _ label: String) -> some View {
@@ -221,12 +271,13 @@ struct SearchPalette: View {
     /// keystroke cancels this task, which stops the scan and drops its answer.
     private func search() async {
         let query = query
+        let expanded = expanded
         if resultsQuery != nil, !query.isEmpty { try? await Task.sleep(for: .milliseconds(80)) }
         guard !Task.isCancelled else { return }
         let entries = center.entries
         let previews = model.assistant.previews(entries: entries)
         let work = Task.detached(priority: .userInitiated) {
-            LibrarySearch.search(query, entries: entries, previews: previews)
+            LibrarySearch.search(query, entries: entries, previews: previews, expanded: expanded)
         }
         let found = await withTaskCancellationHandler {
             await work.value
@@ -236,6 +287,14 @@ struct SearchPalette: View {
         guard !Task.isCancelled else { return }
         results = found
         resultsQuery = query
+        UIProbe.log(
+            "palette results query=\(query) videos=\(found.videos.count)/\(found.videoTotal) "
+                + "chats=\(found.chats.count)/\(found.chatTotal) "
+                + "transcripts=\(found.transcripts.count)/\(found.transcriptTotal)")
+        for hit in found.chats {
+            UIProbe.log(
+                "palette chat title=\(hit.chat.title) passage=\(hit.passage.map { $0.map(\.text).joined() } ?? "-")")
+        }
     }
 
     // MARK: Actions
@@ -251,7 +310,7 @@ struct SearchPalette: View {
             selection = max(current - 1, 0)
             return .handled
         case .return:
-            if press.modifiers.contains(.command) { ask(rows[current]) } else { open(rows[current]) }
+            if press.modifiers.contains(.command) { commandReturn(rows[current]) } else { open(rows[current]) }
             return .handled
         default:
             if press.modifiers == .command, press.characters == "c", copy(rows[current]) { return .handled }
@@ -264,7 +323,7 @@ struct SearchPalette: View {
         case .video(let hit): [hit.entryID]
         case .chat(let hit): hit.chat.entryIDs
         case .transcript(let hit): [hit.entryID]
-        case .nabLink, .settings: []
+        case .showAll, .nabLink, .settings: []
         }
     }
 
@@ -277,12 +336,25 @@ struct SearchPalette: View {
             model.go(.session(hit.chat.entryIDs))
         case .transcript(let hit):
             if let entry = center.entry(hit.entryID) { model.open(entry, at: hit.seconds) }
+        case .showAll(let group, _):
+            expanded.insert(group)
         case .nabLink(let url):
             model.searchQuery = nil
             center.add(linksIn: url.absoluteString)
         case .settings:
             model.searchQuery = nil
             model.go(.settings)
+        }
+    }
+
+    /// ⌘↵: a transcript line plays from its moment; anything else asks about the selection.
+    private func commandReturn(_ row: PaletteRow) {
+        if case .transcript(let hit) = row {
+            UIProbe.log("palette play entry=\(hit.entryID) at=\(hit.seconds.wholeSeconds)")
+            model.searchQuery = nil
+            PlaybackRouter.shared.play(entryID: hit.entryID, at: hit.seconds)
+        } else {
+            ask(row)
         }
     }
 
@@ -339,6 +411,10 @@ private struct PaletteRowView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(styled(primary)).font(Typeface.body).lineLimit(1)
                         .foregroundStyle(Palette.ink.opacity(0.85))
+                    if let passage {
+                        Text(styled(passage)).font(Typeface.meta).lineLimit(1)
+                            .foregroundStyle(Palette.inkSecondary)
+                    }
                     Text(secondary).font(Typeface.meta).foregroundStyle(Palette.inkTertiary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -368,6 +444,7 @@ private struct PaletteRowView: View {
             Text(Timecode.string(hit.seconds)).font(Typeface.chip).foregroundStyle(Palette.accentInk)
                 .frame(width: 48).padding(.vertical, 2)
                 .background(Palette.accentWash, in: .rect(cornerRadius: Radius.chip, style: .continuous))
+        case .showAll: iconBox("ellipsis")
         case .nabLink: iconBox("plus")
         case .settings: iconBox("gearshape")
         }
@@ -384,9 +461,16 @@ private struct PaletteRowView: View {
         case .video(let hit): hit.title
         case .chat(let hit): hit.title
         case .transcript(let hit): hit.snippet
+        case .showAll(_, let label): [HighlightPart(text: label, isMatch: false)]
         case .nabLink: [HighlightPart(text: "Nab the link on your clipboard", isMatch: false)]
         case .settings: [HighlightPart(text: "Open Settings", isMatch: false)]
         }
+    }
+
+    /// Where an answer of a chat matched; chats found by title have none.
+    private var passage: [HighlightPart]? {
+        if case .chat(let hit) = row { return hit.passage }
+        return nil
     }
 
     private var secondary: String {
@@ -402,9 +486,9 @@ private struct PaletteRowView: View {
             return parts.joined(separator: " · ")
         case .chat(let hit):
             let counted = RackText.count(Tally(hit.chat.entryIDs.compactMap { model.center.entry($0) }))
-            return "Chat · \(counted) · "
-                + hit.chat.updatedAt.formatted(date: .omitted, time: .shortened)
+            return "Chat · \(counted) · " + ChatStamp.string(for: hit.chat.updatedAt)
         case .transcript(let hit): return hit.videoTitle
+        case .showAll: return "Open the rest of this group here"
         case .nabLink(let url): return (url.host() ?? "") + url.path() + (url.query().map { "?" + $0 } ?? "")
         case .settings: return "Choose the AI model, language and shortcuts"
         }
@@ -413,9 +497,11 @@ private struct PaletteRowView: View {
     private var label: String {
         switch row {
         case .video(let hit): hit.title.map(\.text).joined()
-        case .chat(let hit): "Chat: " + hit.title.map(\.text).joined()
+        case .chat(let hit):
+            "Chat: " + hit.title.map(\.text).joined() + (hit.passage.map { ", " + $0.map(\.text).joined() } ?? "")
         case .transcript(let hit):
             "\(Timecode.string(hit.seconds)) \(hit.snippet.map(\.text).joined()), \(hit.videoTitle)"
+        case .showAll(_, let label): label
         case .nabLink: "Nab the link on your clipboard"
         case .settings: "Open Settings"
         }

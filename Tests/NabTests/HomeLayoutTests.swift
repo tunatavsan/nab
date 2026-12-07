@@ -157,6 +157,21 @@ struct HomeLayoutTests {
             ChatPreview(c, tallyOf: { _ in Tally(videos: 1, photos: 2) }).title == "Summary of 1 video and 2 photos")
         var one = Conversation(entryIDs: ["youtube:a"])
         one.messages = c.messages
-        #expect(ChatPreview(one, titleOf: { _ in "Learn Python" }).title == "Summary of Learn Python")
+        #expect(ChatPreview(one, titleOf: { _ in "Learn Python" }).title == "Summary · Learn Python")
+    }
+
+    @Test func aSummaryTitleIsBuiltFromTheRecordNames() {
+        var c = Conversation(entryIDs: ["youtube:a", "youtube:b", "youtube:c"])
+        c.messages = [
+            ChatMessage(role: .user, text: "long prompt", isSummaryRequest: true),
+            ChatMessage(role: .assistant, text: "ok"),
+        ]
+        let names = ["youtube:a": "Learn Python", "youtube:b": "Other"]
+        #expect(ChatPreview(c, titleOf: { names[$0] }).title == "Summary · Learn Python +2")
+        // The first record has no name yet: the count stands in.
+        #expect(ChatPreview(c, titleOf: { $0 == "youtube:a" ? nil : "x" }).title == "Summary of 3 videos")
+        var other = c
+        other.entryIDs = ["youtube:b", "youtube:a"]
+        #expect(ChatPreview(other, titleOf: { names[$0] }).title == "Summary · Other +1")
     }
 }

@@ -101,7 +101,12 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     #if DEBUG
         /// `NAB_OPEN`'s `lib:<name>` steps: `jump:<seconds>` scrolls the open video's transcript to that moment.
         func simulate(_ name: String) {
-            if name.hasPrefix("jump:"), let seconds = Double(name.dropFirst("jump:".count)),
+            if name.hasPrefix("palette:") {
+                // The ⌘K palette's keys without a keyboard: `palette:select:<n>`, `palette:showall:<group>`,
+                // `palette:return`, `palette:cmdreturn`.
+                NotificationCenter.default.post(
+                    name: SearchPalette.probeNotice, object: String(name.dropFirst("palette:".count)))
+            } else if name.hasPrefix("jump:"), let seconds = Double(name.dropFirst("jump:".count)),
                 case .video(let id) = model.route
             {
                 model.jump(to: id, at: seconds)

@@ -75,6 +75,71 @@ struct LibrarySearchTests {
         #expect(result.chats.map(\.id) == ["youtube:a"])
     }
 
+    private func chat(_ id: String, question: String, answer: String, at date: Date = .now) -> Conversation {
+        var c = Conversation(entryIDs: [id])
+        c.messages = [ChatMessage(role: .user, text: question), ChatMessage(role: .assistant, text: answer)]
+        c.updatedAt = date
+        return c
+    }
+
+    @Test func aWordInAnAnswerFindsTheChatAndReturnsThePassage() {
+        let long =
+            String(repeating: "Opening remarks about nothing in particular. ", count: 6)
+            + "The **gradient descent** step shrinks as the loss flattens out. "
+            + String(repeating: "More filler closes the answer. ", count: 6)
+        let c = chat("youtube:a", question: "Explain training", answer: long)
+        let other = chat("youtube:b", question: "Something else", answer: "Nothing relevant here.")
+        let result = LibrarySearch.search(
+            "gradient flattens", entries: [video("a", "A"), video("b", "B")], chats: [c, other])
+        #expect(result.chats.map(\.id) == ["youtube:a"])
+        let passage = result.chats[0].passage ?? []
+        #expect(passage.filter(\.isMatch).map(\.text) == ["gradient", "flattens"])
+        let text = passage.map(\.text).joined()
+        #expect(text.contains("gradient descent step shrinks"))
+        #expect(!text.contains("**"))
+        #expect(text.hasPrefix("…") && text.hasSuffix("…"))
+        #expect(text.count < long.count / 2)
+    }
+
+    @Test func aTitleMatchOutranksAnAnswerMatchAndCarriesNoPassage() {
+        let byAnswer = chat("youtube:a", question: "Other topic", answer: "Python is mentioned here.")
+        let byTitle = chat("youtube:b", question: "Python question", answer: "Fine.")
+        let result = LibrarySearch.search(
+            "python", entries: [video("a", "A"), video("b", "B")], chats: [byAnswer, byTitle])
+        #expect(result.chats.map(\.id) == ["youtube:b", "youtube:a"])
+        #expect(result.chats[0].passage == nil)
+        #expect(result.chats[1].passage != nil)
+    }
+
+    @Test func showAllCountsAndExpandsAGroupInPlace() {
+        let entries = (0..<20).map { video("v\($0)", "Python \($0)") }
+        let closed = LibrarySearch.search("python", entries: entries, chats: [])
+        #expect(closed.videos.count == LibrarySearch.maxVideos)
+        #expect(closed.videoTotal == 20)
+        #expect(closed.showAllLabel(.videos) == "Show all 20")
+        #expect(closed.showAllLabel(.chats) == nil)
+        let open = LibrarySearch.search("python", entries: entries, previews: [], expanded: [.videos])
+        #expect(open.videos.count == 20)
+        #expect(open.showAllLabel(.videos) == nil)
+    }
+
+    @Test func showAllOnTranscriptLinesCountsEveryLineAndLiftsTheLimits() {
+        let lines = (0..<10).map { (Double($0) * 60, "python line \($0)") }
+        let entries = (0..<6).map { video("v\($0)", "Video \($0)", lines: lines) }
+        let closed = LibrarySearch.search("python", entries: entries, chats: [])
+        #expect(closed.showAllLabel(.transcripts) == "Show all 60")
+        let open = LibrarySearch.search("python", entries: entries, previews: [], expanded: [.transcripts])
+        #expect(open.transcripts.count == 60)
+        #expect(open.showAllLabel(.transcripts) == nil)
+    }
+
+    @Test func manyChatsStopAtTheLimitUntilShowAll() {
+        let chats = (0..<9).map { chat("youtube:c\($0)", question: "Python \($0)", answer: "x") }
+        let result = LibrarySearch.search("python", entries: [], chats: chats)
+        #expect(result.chats.count == LibrarySearch.maxChats)
+        #expect(result.showAllLabel(.chats) == "Show all 9")
+    }
+
     @Test func emptyQueryListsRecents() {
         let entries = (0..<10).map { video("v\($0)", "T\($0)") }
         let result = LibrarySearch.search("  ", entries: entries, chats: [])

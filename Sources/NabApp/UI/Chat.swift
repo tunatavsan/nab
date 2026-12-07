@@ -99,7 +99,8 @@ struct ChatView: View {
     private func title(_ messages: [ChatMessage]) -> String {
         if entryIDs.count == 1, let video = ordered.first { return video.title }
         guard let first = messages.first(where: { $0.role == .user }) else { return counted }
-        return first.isSummaryRequest ? "Summary of \(counted)" : first.text
+        guard first.isSummaryRequest else { return first.text }
+        return ChatPreview.summaryTitle(firstName: ordered.first?.title, count: entryIDs.count, counted: counted)
     }
 
     /// What the chat is about, by kind: "2 videos and 3 photos".

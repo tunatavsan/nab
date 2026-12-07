@@ -41,9 +41,20 @@ struct ChatPreviewCacheTests {
             ChatMessage(role: .user, text: "Summarize", isSummaryRequest: true),
             ChatMessage(role: .assistant, text: "x"),
         ]
-        #expect(cache.preview(for: a, titleOf: { _ in "Old" }).title == "Summary of Old")
-        #expect(cache.preview(for: a, titleOf: { _ in "New" }).title == "Summary of New")
+        #expect(cache.preview(for: a, titleOf: { _ in "Old" }).title == "Summary · Old")
+        #expect(cache.preview(for: a, titleOf: { _ in "New" }).title == "Summary · New")
         #expect(cache.builds == 2)
+    }
+
+    @Test func rebuildsWhenTheFirstRecordNameOfSeveralChanges() {
+        let cache = ChatPreviewCache()
+        var a = Conversation(entryIDs: ["a", "b"])
+        a.messages = [
+            ChatMessage(role: .user, text: "Summarize", isSummaryRequest: true),
+            ChatMessage(role: .assistant, text: "x"),
+        ]
+        #expect(cache.preview(for: a, titleOf: { $0 == "a" ? "Old" : "Z" }).title == "Summary · Old +1")
+        #expect(cache.preview(for: a, titleOf: { $0 == "a" ? "New" : "Z" }).title == "Summary · New +1")
     }
 
     @Test func searchAndHomeShareTheCachedPreviews() {
