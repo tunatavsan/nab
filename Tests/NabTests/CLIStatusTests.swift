@@ -3,7 +3,9 @@ import Testing
 
 @testable import NabAI
 
-@Suite("CLI status")
+/// Two tests put a fake program first on the process-wide PATH; run in parallel, one restores the PATH while the
+/// other still needs it. The suite runs its tests one at a time.
+@Suite("CLI status", .serialized)
 struct CLIStatusTests {
     @Test func claudeAuthReadsExitAndMethodOnly() {
         let signedIn = #"{"loggedIn":true,"authMethod":"claude.ai","email":"a@b.c"}"#
