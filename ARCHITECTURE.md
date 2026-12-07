@@ -255,7 +255,7 @@ sent when the item arrives; Stop gives it back to the field. Each chat keeps its
 
 The window shows the whole chat, opens at the start of the last question, follows a streaming answer only while the
 reader is at the bottom, and grows in steps up to a ceiling set by the screen (`AskLayout`). It opens on the screen of
-the app in front, or under the mouse, and remembers where the user put it on each screen. A strip under the chat names
+the app in front, or under the mouse, centred at the top; each showing starts there, and a drag by the header holds only until the window closes. A strip under the chat names
 other chats being written or unread.
 
 A non-activating panel never makes Nab the active app, so the browser keeps its tab, but the main menu's Edit shortcuts

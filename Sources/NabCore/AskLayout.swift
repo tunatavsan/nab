@@ -176,14 +176,9 @@ public enum AskLayout {
         return best?.index
     }
 
-    /// Where the window's top left goes on a screen: the remembered place pulled back inside the visible frame, or
-    /// the top centre `topOffset` below the top edge.
-    public static func topLeft(remembered: CGPoint?, size: CGSize, visible: CGRect, topOffset: CGFloat) -> CGPoint {
-        guard let remembered else {
-            return CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - topOffset)
-        }
-        let x = min(max(remembered.x, visible.minX), max(visible.maxX - size.width, visible.minX))
-        let y = fittedTop(top: remembered.y, height: size.height, visibleMinY: visible.minY, visibleMaxY: visible.maxY)
-        return CGPoint(x: x, y: y)
+    /// Where the window's top left goes on a screen at every showing: centred horizontally, `topOffset` below the top
+    /// edge of the visible frame. A drag moves the window for that showing only (T8.5).
+    public static func defaultTopLeft(size: CGSize, visible: CGRect, topOffset: CGFloat) -> CGPoint {
+        CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - topOffset)
     }
 }

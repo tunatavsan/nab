@@ -257,17 +257,13 @@ import Testing
         #expect(AskLayout.flipped(CGRect(x: 10, y: 100, width: 50, height: 200), primaryHeight: 1000).minY == 700)
     }
 
-    @Test func theWindowOpensAtTheTopCentreOrWhereTheUserLeftIt() {
-        let visible = CGRect(x: 0, y: 0, width: 1600, height: 900)
+    @Test func theWindowOpensAtTheTopCentreOfTheScreen() {
         let size = CGSize(width: 700, height: 400)
-        let home = AskLayout.topLeft(remembered: nil, size: size, visible: visible, topOffset: 80)
-        #expect(home == CGPoint(x: 450, y: 820))
-        let kept = AskLayout.topLeft(remembered: CGPoint(x: 100, y: 600), size: size, visible: visible, topOffset: 80)
-        #expect(kept == CGPoint(x: 100, y: 600))
-        // A screen that got smaller: the remembered place is pulled back in.
-        let pulled = AskLayout.topLeft(
-            remembered: CGPoint(x: 1500, y: 100), size: size, visible: visible, topOffset: 80)
-        #expect(pulled == CGPoint(x: 900, y: 400))
+        let visible = CGRect(x: 0, y: 0, width: 1600, height: 900)
+        #expect(AskLayout.defaultTopLeft(size: size, visible: visible, topOffset: 80) == CGPoint(x: 450, y: 820))
+        // A second screen to the right, with a menu bar and a Dock: centred on its visible frame.
+        let other = CGRect(x: 1600, y: 40, width: 1200, height: 760)
+        #expect(AskLayout.defaultTopLeft(size: size, visible: other, topOffset: 80) == CGPoint(x: 1850, y: 720))
     }
 
     @Test func theStripListsOtherChatsWritingFirstThenUnseen() {

@@ -109,11 +109,6 @@ final class AskWindowController {
     private var monitors: [Any] = []
     /// Another application coming to the front (T8.4); installed with the monitors.
     private var appObserver: NSObjectProtocol?
-    /// Where the window was last put by the user, per screen: the top left corner. In memory only (T2.5).
-    private var remembered: [UInt32: NSPoint] = [:]
-    /// The top left corner the app itself last set; a move that leaves it is the user's.
-    private var placed: NSPoint?
-    private var placing = false
     /// A height that came while a mouse button was down, set on the release.
     private var heldHeight: CGFloat?
     private var releaseTimer: Timer?
@@ -510,7 +505,7 @@ final class AskWindowController {
     }
 
     /// Puts the window where it opens: on the screen of the application in front (the cursor's screen when that is
-    /// not known), at the place the user left it on that screen, or at the top centre.
+    /// not known), at the top centre. Nothing is remembered: a drag holds only until the window closes (T8.5).
     private func placeWindow() {
         let mouse = NSEvent.mouseLocation
         let front = frontAppScreen()
@@ -518,25 +513,15 @@ final class AskWindowController {
             front ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? .zero
         let key = Self.screenKey(screen)
-        let corner = AskLayout.topLeft(
-            remembered: remembered[key], size: panel.frame.size, visible: visible, topOffset: AskMetrics.topOffset)
-        placing = true
+        let corner = AskLayout.defaultTopLeft(size: panel.frame.size, visible: visible, topOffset: AskMetrics.topOffset)
         panel.setFrameTopLeftPoint(corner)
-        placing = false
-        placed = panel.topLeft
         model.visibleHeight = visible.height
         UIProbe.log(
-            "ask place screen=\(key) source=\(front == nil ? "cursor" : "front-app") remembered=\(remembered[key] != nil) x=\(Int(corner.x)) top=\(Int(corner.y))"
+            "ask place screen=\(key) source=\(front == nil ? "cursor" : "front-app") x=\(Int(corner.x)) top=\(Int(corner.y))"
         )
     }
 
-    private func logPlace(_ why: String) {
-        UIProbe.log(
-            "ask place \(why) screen=\(Self.screenKey(panel.screen)) x=\(Int(panel.frame.minX)) top=\(Int(panel.frame.maxY))"
-        )
-    }
-
-    /// The content got taller or shorter: the panel follows, and what that does to its top is not the user's doing.
+    /// The content got taller or shorter: the panel follows.
     /// While a mouse button is down the height waits and is set once on the release (`AskLayout.heightStep`).
     private func resize(to height: CGFloat) {
         let pressed = NSEvent.pressedMouseButtons & 1 != 0
@@ -548,10 +533,7 @@ final class AskWindowController {
         case .apply(let next):
             heldHeight = nil
             UIProbe.log("ask window height=\(Int(next))")
-            placing = true
             panel.setHeight(next)
-            placing = false
-            placed = panel.topLeft
         }
     }
 
@@ -570,16 +552,10 @@ final class AskWindowController {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    /// A move that did not come from the app is the user dragging the title: that place is kept for the screen.
+    /// The window was dragged (by its header): the visible height follows the screen it is on now. The place is not kept.
     private func panelMoved() {
-        guard !placing, panel.isVisible, !panel.isClosing else { return }
-        let corner = panel.topLeft
-        if let placed, abs(placed.x - corner.x) < 1, abs(placed.y - corner.y) < 1 { return }
-        placed = corner
-        let key = Self.screenKey(panel.screen)
-        remembered[key] = corner
-        if let visible = panel.screen?.visibleFrame { model.visibleHeight = visible.height }
-        UIProbe.log("ask moved screen=\(key) x=\(Int(corner.x)) top=\(Int(corner.y))")
+        guard panel.isVisible, !panel.isClosing, let visible = panel.screen?.visibleFrame else { return }
+        model.visibleHeight = visible.height
     }
 
     // MARK: Events
