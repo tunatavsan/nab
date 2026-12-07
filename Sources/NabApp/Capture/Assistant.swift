@@ -61,6 +61,10 @@ final class Assistant {
                 persistsSettings = false
                 settings.kind = kind
                 if kind == .lmStudio, settings.model.isEmpty { settings.model = "fake-model" }
+                // `NAB_AI_FIXTURE_KEY` stands in for the provider's key, in memory only: the keychain is not read.
+                if let key = ProcessInfo.processInfo.environment["NAB_AI_FIXTURE_KEY"], kind.usesKey {
+                    keyCache[kind] = key
+                }
             }
         #endif
         center.onRemove = { [weak self] ids in self?.entriesRemoved(ids) }
