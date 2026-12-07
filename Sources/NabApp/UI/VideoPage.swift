@@ -2,31 +2,18 @@ import AppKit
 import NabCore
 import SwiftUI
 
-/// One video: cover, facts and chapters on the left, the transcript with find and a timeline on the right.
-struct VideoPage: View {
-    let entryID: String
-    let model: LibraryModel
-
-    var body: some View {
-        if let entry = model.center.entry(entryID) {
-            VideoContent(entry: entry, model: model)
-        } else {
-            Text("This item is no longer in the library.")
-                .font(Typeface.meta)
-                .foregroundStyle(Palette.inkTertiary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-}
-
 private struct ScrollRequest: Equatable {
     let target: TimeInterval
     let token = UUID()
 }
 
-private struct VideoContent: View {
+/// The body of a thread page that shows one record itself: its transcript with find and a timeline (or its photos and
+/// clips), and a 280 pt rail of cover, chips and chapters beside it.
+struct RecordBody: View {
     let entry: Entry
     let model: LibraryModel
+    /// ⌘F was pressed on the Answer of this record; the find field takes the keyboard once the transcript is up.
+    @Binding var pendingFind: Bool
     @State private var query = ""
     @State private var search = TranscriptSearch(paragraphs: [], query: "")
     @State private var current: Int?
@@ -36,10 +23,7 @@ private struct VideoContent: View {
     @State private var highlighted: TimeInterval?
     @State private var scroll: ScrollRequest?
     @State private var tokens: Int?
-    @State private var copiedContext = false
     @State private var copiedTranscript = false
-    /// A copy or a reveal found a saved file gone.
-    @State private var blocked = false
     @FocusState private var finding: Bool
     @State private var hoveredChapter: Int?
     @State private var timelineWidth: CGFloat = 0
@@ -50,7 +34,7 @@ private struct VideoContent: View {
 
     var body: some View {
         HStack(spacing: Space.s) {
-            aside.frame(width: 344).libraryCell()
+            aside.frame(width: LibraryMetrics.railWidth).libraryCell()
             if capture?.isMedia == true {
                 MediaGallery(entry: entry, center: model.center).libraryCell(reading: true)
             } else {
@@ -63,6 +47,9 @@ private struct VideoContent: View {
         .task(id: entry.id) {
             try? await Task.sleep(for: .milliseconds(120))
             finding = false
+            guard pendingFind else { return }
+            pendingFind = false
+            finding = true
         }
         // Searching runs off the main thread after a short pause; the key also covers the paragraph list itself, so a
         // search never outlives the paragraphs its hits point into.
@@ -80,6 +67,8 @@ private struct VideoContent: View {
             else { return }
             position = focus.seconds
             withAnimation(Motion.snap) { highlighted = target }
+            // Used: another visit to this record must not scroll to it again.
+            model.focus = nil
             Task {
                 // The list is only just on screen when the page opens on a hit; let it lay out before scrolling.
                 try? await Task.sleep(for: .milliseconds(80))
@@ -120,50 +109,12 @@ private struct VideoContent: View {
                     RecordCover(entry: entry)
                         .dragSource(entry, onMissing: model.center.noteMissing)
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(entry.title)
-                        .font(Typeface.videoTitle)
-                        .foregroundStyle(Palette.ink)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                    status
-                }
                 chips
-                actions
                 if !chapters.isEmpty { chapterList }
             }
-            .padding(20)
+            .padding(Space.l)
         }
         .scrollIndicators(.never)
-    }
-
-    @ViewBuilder private var status: some View {
-        switch entry.phase {
-        case .fetching,
-            .saving where capture?.isMedia != true:
-            HStack(spacing: Space.s) {
-                PhaseMark(phase: .fetching)
-                Text("Fetching…")
-            }
-            .font(Typeface.meta)
-            .foregroundStyle(Palette.inkSecondary)
-        case .saving:
-            Text(capture.flatMap { RackText.kindLine($0, saving: model.center.savingProgress[entry.id]) } ?? "")
-                .font(Typeface.meta)
-                .foregroundStyle(Palette.inkSecondary)
-        case .failed:
-            Text("Could not be read").font(Typeface.meta).foregroundStyle(Palette.error)
-        case .ready where capture?.isMedia == true:
-            let line = capture.flatMap { RackText.kindLine($0) }
-            Text([capture?.author, line].compactMap { $0 }.joined(separator: " · "))
-                .font(Typeface.meta)
-                .foregroundStyle(Palette.inkTertiary)
-        case .ready:
-            let fetched = "fetched " + entry.addedAt.formatted(date: .omitted, time: .shortened)
-            Text([capture?.author, fetched].compactMap { $0 }.joined(separator: " · "))
-                .font(Typeface.meta)
-                .foregroundStyle(Palette.inkTertiary)
-        }
     }
 
     @ViewBuilder private var chips: some View {
@@ -176,75 +127,11 @@ private struct VideoContent: View {
         }
     }
 
-    private var actions: some View {
-        VStack(spacing: Space.s) {
-            switch entry.phase {
-            case .ready:
-                NabButton(
-                    "Ask AI about this", kind: .primary, size: .large, fullWidth: true,
-                    action: { model.ask(about: [entry.id]) })
-                Grid(horizontalSpacing: Space.s, verticalSpacing: Space.s) {
-                    GridRow {
-                        NabButton(copiedContext ? "Copied" : (isMedia ? "Copy" : "Copy context"), fullWidth: true) {
-                            copy()
-                        }
-                        NabButton(
-                            RecordActions.openLabel(sourceName: entry.source.displayName),
-                            fullWidth: true, action: openOnSource)
-                    }
-                    GridRow {
-                        if isMedia {
-                            NabButton("Show in Finder", fullWidth: true, action: showInFinder)
-                            NabButton("Fetch again", fullWidth: true) { model.center.retry(entry.id) }
-                        } else {
-                            NabButton("Export…", fullWidth: true, action: model.export)
-                                .help("Save the context as a Markdown file")
-                            NabButton("Fetch again", fullWidth: true) { model.center.retry(entry.id) }
-                        }
-                    }
-                }
-                if blocked { MissingNote { model.center.retry(entry.id) } }
-            case .failed:
-                NabButton("Try again", kind: .primary, size: .large, fullWidth: true) { model.center.retry(entry.id) }
-            case .fetching, .saving:
-                EmptyView()
-            }
-        }
-        .onChange(of: entry.phase) { blocked = false }
-    }
-
     private var isMedia: Bool { capture?.isMedia == true }
 
     /// A video read as text that the player can play. Not while the capture has yet to say what it is.
     private var playable: Bool {
         capture != nil && !isMedia && PlaybackRouter.canPlay(entryID: entry.id)
-    }
-
-    /// Photos and clips go as their files; if one is gone nothing is copied and the page says so.
-    private func copy() {
-        guard capture != nil else { return }
-        let copied = model.center.copy([entry]) { _ in withAnimation(Motion.snap) { blocked = true } }
-        guard copied != nil else { return }
-        blocked = false
-        flash($copiedContext)
-    }
-
-    private func openOnSource() {
-        if PlaybackRouter.canPlay(entryID: entry.id) {
-            PlaybackRouter.shared.openInBrowser(entryID: entry.id)
-        } else {
-            NSWorkspace.shared.open(capture?.url ?? entry.url)
-        }
-    }
-
-    private func showInFinder() {
-        guard let capture else { return }
-        let files = RecordActions.finderFiles(capture)
-        guard !files.isEmpty else {
-            withAnimation(Motion.snap) { blocked = true }
-            return
-        }
-        NSWorkspace.shared.activateFileViewerSelecting(files)
     }
 
     private func flash(_ flag: Binding<Bool>) {
@@ -557,7 +444,6 @@ private struct VideoContent: View {
                     .foregroundStyle(Palette.error)
                     .multilineTextAlignment(.center)
                     .textSelection(.enabled)
-                NabButton("Try Again", kind: .primary) { model.center.retry(entry.id) }
             case .ready:
                 Text("This item has no captions.").font(Typeface.heading).foregroundStyle(Palette.ink)
                 Text("\(entry.source.displayName) has none to give. Its details are still in the context pack.")

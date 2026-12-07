@@ -1,8 +1,7 @@
 import NabCore
 import SwiftUI
 
-/// The right pane of the library window: the page of the route. The inside of a thread's page is still today's video
-/// and session pages, joined to the new route here (P14 replaces them with one page).
+/// The right pane of the library window: the page of the route.
 struct LibraryDetail: View {
     let model: LibraryModel
 
@@ -16,10 +15,8 @@ struct LibraryDetail: View {
         case .thread(let ids):
             if ids.isEmpty {
                 NoThreadPage().transition(.page)
-            } else if model.showsChat {
-                SessionPage(ids: ids, model: model).id(Conversation.id(for: ids)).transition(.page)
             } else {
-                VideoPage(entryID: ids[0], model: model).id(ids[0]).transition(.page)
+                ThreadPage(ids: ids, model: model).id(Conversation.id(for: ids)).transition(.page)
             }
         case .selection(let ids):
             SelectionPage(ids: ids, model: model).transition(.page)
@@ -43,26 +40,48 @@ private struct NoThreadPage: View {
     }
 }
 
-/// Several rows picked. The page for them is P14's; this holds the place with the actions that already exist.
+/// Several rows picked (U-3): what is selected, and the way to ask about all of it at once.
 private struct SelectionPage: View {
     let ids: [String]
     let model: LibraryModel
 
     var body: some View {
-        let ready = ids.filter { model.center.entry($0)?.capture != nil }
+        let entries = ids.compactMap { model.center.entry($0) }
+        let ready = entries.filter { $0.capture != nil }
         VStack(spacing: Space.l) {
-            Text("\(ids.count) items selected").font(Typeface.display).foregroundStyle(Palette.ink)
-            Text(RackText.count(Tally(ids.compactMap { model.center.entry($0) })))
-                .font(Typeface.body).foregroundStyle(Palette.inkTertiary)
+            VStack(spacing: Space.xs) {
+                Text(ThreadText.selected(ids.count)).font(Typeface.display).foregroundStyle(Palette.ink)
+                Text(RackText.count(Tally(entries))).font(Typeface.body).foregroundStyle(Palette.inkTertiary)
+            }
+            ScrollView {
+                VStack(spacing: Space.xs) {
+                    ForEach(entries) { entry in
+                        HStack(spacing: LibraryMetrics.rowGap) {
+                            Thumbnail(entry: entry, width: LibraryMetrics.rowThumbWidth)
+                            Text(entry.title).font(Typeface.rowTitle).foregroundStyle(Palette.ink).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(LibraryMetrics.rowPadding)
+                    }
+                }
+                .frame(maxWidth: Space.chatWidth)
+            }
+            .scrollIndicators(.never)
+            .frame(maxHeight: 280)
             HStack(spacing: Space.s) {
-                NabButton("Ask about \(ready.count)", kind: .primary) { model.ask(about: ready) }
-                    .disabled(ready.isEmpty)
-                NabButton("Copy context") { model.copy(ids) }
-                NabButton("Remove", kind: .ghost) { model.removeMarked() }
+                NabButton(
+                    ThreadText.askAbout(ready: ready.count), shortcut: "⌘J", kind: .primary,
+                    action: model.askAboutSelection
+                )
+                .disabled(ready.isEmpty)
+                NabButton("Copy context", shortcut: "⇧⌘C") { model.copy(ids) }
+                NabButton("Remove", shortcut: "⌘⌫", kind: .ghost, action: model.removeMarked)
             }
         }
+        .padding(Space.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .libraryCell()
+        .onAppear { UIProbe.log("selection items=\(ids.count) ready=\(ready.count)") }
     }
 }
 

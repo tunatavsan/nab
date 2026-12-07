@@ -150,6 +150,22 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
                 } else {
                     UIProbe.log("hook unknown=lib:\(name)")
                 }
+            case "at":
+                // `at:<id>@<seconds>`: opens the record's page at that moment, as a palette hit or a timecode does.
+                let target = argument.split(separator: "@", maxSplits: 1).map(String.init)
+                if target.count == 2, let seconds = Double(target[1]), let entry = model.center.entry(target[0]) {
+                    model.open(entry, at: seconds)
+                } else {
+                    UIProbe.log("hook unknown=lib:\(name)")
+                }
+            case "mode":
+                // `mode:answer|transcript|photos`: the header's switch.
+                if let mode = ThreadMode.allCases.first(where: { "\($0)" == argument }) {
+                    model.modeRequest = LibraryModel.ModeRequest(mode: mode)
+                } else {
+                    UIProbe.log("hook unknown=lib:\(name)")
+                }
+            case "answer": model.answerRequest += 1
             case "select": model.simulateSelect(argument)
             case "multi": model.simulateMulti(argument.split(separator: ",").map(String.init))
             case "move":
@@ -346,9 +362,22 @@ final class LibraryModel {
     struct Focus: Equatable {
         let entryID: String
         let seconds: TimeInterval
+        /// The moment was asked for by opening the record's page (not by a citation inside a chat), so a record that
+        /// shows its answer switches to its transcript for it.
+        var page = false
         let token = UUID()
     }
     var focus: Focus?
+    /// Asks the thread page to show a mode (the header's switch; a debug hook uses it too).
+    struct ModeRequest: Equatable {
+        let mode: ThreadMode
+        let token = UUID()
+    }
+    var modeRequest: ModeRequest?
+    /// The mode the thread page of `chat` shows now; set by the page, so ↩ and ⌘J know whether the composer is there.
+    var pageMode: (chat: String, mode: ThreadMode)?
+    /// Counts presses of the page's Summarize / Open answer button asked from outside (a debug hook).
+    var answerRequest = 0
     /// Opens the floating AI window on these videos; set by the app delegate.
     @ObservationIgnored var askInWindow: (([String]) -> Void)?
 
@@ -433,11 +462,11 @@ final class LibraryModel {
         return nil
     }
 
-    /// Whether the right pane shows the chat of the thread (several items always do; one item does when it was asked
-    /// to open on its answer).
+    /// Whether the right pane shows the answer of the thread (several items always do; one item does in its Answer
+    /// mode).
     var showsChat: Bool {
         guard case .thread(let ids) = route, !ids.isEmpty else { return false }
-        return ids.count > 1 || openFocus == .answer
+        return ids.count > 1 || (pageMode?.chat == Conversation.id(for: ids) && pageMode?.mode == .answer)
     }
 
     func goBack() {
@@ -462,7 +491,9 @@ final class LibraryModel {
         }
     }
 
-    func jump(to entryID: String, at seconds: TimeInterval) { focus = Focus(entryID: entryID, seconds: seconds) }
+    func jump(to entryID: String, at seconds: TimeInterval, page: Bool = false) {
+        focus = Focus(entryID: entryID, seconds: seconds, page: page)
+    }
 
     /// Follows a timecode link from a chat: the video plays through the router. With ⌘ held the transcript opens
     /// at that moment instead, on the video's page.
@@ -476,7 +507,12 @@ final class LibraryModel {
             let video = center.entry(id)
         else { return }
         if NSEvent.modifierFlags.contains(.command) {
-            if case .thread = route { jump(to: id, at: citation.seconds) } else { open(video, at: citation.seconds) }
+            // One record shows its transcript at that moment; several keep their answer and open the drawer.
+            if case .thread(let ids) = route, ids.count > 1 {
+                jump(to: id, at: citation.seconds)
+            } else {
+                open(video, at: citation.seconds)
+            }
         } else {
             PlaybackRouter.shared.play(entryID: id, at: citation.seconds)
         }
@@ -515,7 +551,7 @@ final class LibraryModel {
     func open(_ entry: Entry, at seconds: TimeInterval) {
         searchQuery = nil
         open(.thread([entry.id]), focus: .transcript(at: seconds))
-        jump(to: entry.id, at: seconds)
+        jump(to: entry.id, at: seconds, page: true)
     }
 
     /// Opens a chat about the current video (or the open session when no page is open) and summarizes it
@@ -531,6 +567,7 @@ final class LibraryModel {
 
     /// ⌘J: ask AI about the current page; on its chat page the composer takes the keyboard.
     func askAboutPage() {
+        if case .selection = route { return askAboutSelection() }
         let ids = currentIDs.isEmpty ? center.sessionSummaryIDs() : currentIDs
         guard !ids.isEmpty else { return }
         if case .thread(let current) = route, current == ids, showsChat {
@@ -539,6 +576,12 @@ final class LibraryModel {
         }
         searchQuery = nil
         open(.thread(ids), focus: .answer)
+    }
+
+    /// "Ask about N" on the selection page: the chat of the ready records among them, composer ready.
+    func askAboutSelection() {
+        guard case .selection(let ids) = route else { return }
+        ask(about: ids.filter { center.entry($0)?.capture != nil })
     }
 
     /// ↩ on the sidebar: the page of the thread opens on its answer with the composer ready.

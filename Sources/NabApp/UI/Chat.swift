@@ -50,7 +50,6 @@ struct ChatView: View {
         GeometryReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    threadHeader(messages, busy: busy)
                     ForEach(messages) { message in
                         MessageView(
                             message: message, isLast: message.id == messages.last?.id,
@@ -75,44 +74,9 @@ struct ChatView: View {
         }
     }
 
-    private func threadHeader(_ messages: [ChatMessage], busy: Bool) -> some View {
-        HStack(alignment: .top, spacing: Space.m) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title(messages))
-                    .font(Typeface.display)
-                    .tracking(-0.4)
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(meta(messages)).font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
-            }
-            Spacer(minLength: Space.s)
-            HStack(spacing: Space.xs) {
-                NabButton("Copy chat", kind: .ghost, action: model.copyChat)
-                    .help("Copy this conversation as text")
-                NabButton("Clear chat", kind: .ghost) { assistant.clear(entryIDs) }
-                    .disabled(busy)
-                    .help("Clear this chat; Undo is offered for a few seconds")
-            }
-        }
-    }
-
-    private func title(_ messages: [ChatMessage]) -> String {
-        if entryIDs.count == 1, let video = ordered.first { return video.title }
-        guard let first = messages.first(where: { $0.role == .user }) else { return counted }
-        guard first.isSummaryRequest else { return first.text }
-        return ChatPreview.summaryTitle(firstName: ordered.first?.title, count: entryIDs.count, counted: counted)
-    }
-
     /// What the chat is about, by kind: "2 videos and 3 photos".
     private var counted: String {
         RackText.count(Tally(entryIDs.compactMap { model.center.entry($0) }))
-    }
-
-    private func meta(_ messages: [ChatMessage]) -> String {
-        let model = messages.last { $0.role == .assistant && !$0.failed }?.model ?? assistant.client.modelLabel
-        let when = messages.first.map { ChatStamp.string(for: $0.date) }
-        return [when, ModelNames.display(model)].compactMap { $0 }.joined(separator: " · ")
     }
 
     // MARK: Empty
@@ -295,7 +259,7 @@ struct MessageView: View {
     var activeCitation: Citation?
     /// The model name, Copy and Answer again under a finished answer; the floating window leaves them out.
     var showsActions = true
-    /// Adds "Ask in floating window" to the last answer's actions.
+    /// Adds "Open in Ask window" to the last answer's actions.
     var askInWindow: (() -> Void)?
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -344,7 +308,9 @@ struct MessageView: View {
                             assistant.regenerate(entryIDs)
                         }
                         if let askInWindow {
-                            MessageAction(title: "Ask in floating window", help: "Continue in the floating AI window") {
+                            MessageAction(
+                                title: "Open in Ask window", help: "Continue in the Ask window above your other apps"
+                            ) {
                                 askInWindow()
                             }
                         }
@@ -432,14 +398,14 @@ private struct ScopeMenu: View {
                 Button {
                     model.go(.session(pool))
                 } label: {
-                    row("All \(pool.count)", on: ids.count > 1)
+                    row(ThreadText.allRow(count: pool.count), on: ids.count > 1)
                 }
                 Divider()
-                ForEach(Array(pool.enumerated()), id: \.element) { index, id in
+                ForEach(pool, id: \.self) { id in
                     Button {
                         model.go(.session([id]))
                     } label: {
-                        row("\(index + 1) · \(model.center.entry(id)?.title ?? id)", on: ids == [id])
+                        row(ThreadText.onlyRow(title: model.center.entry(id)?.title ?? id), on: ids == [id])
                     }
                 }
             }

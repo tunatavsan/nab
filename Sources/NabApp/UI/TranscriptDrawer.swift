@@ -173,7 +173,8 @@ struct TranscriptDrawer: View {
     private func footer(_ paragraphs: [Paragraph]) -> some View {
         HStack {
             Button {
-                model.go(.video(entry.id))
+                // The record's own page, on its transcript (its photos for a photo or clip), at the lit moment.
+                model.open(.thread([entry.id]), focus: .transcript(at: focus?.seconds))
             } label: {
                 DrawerLinkLabel(title: isMedia ? "Open page ›" : "Open full transcript ›", rest: Palette.inkSecondary)
             }

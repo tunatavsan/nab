@@ -358,4 +358,93 @@ struct ThreadListTests {
         #expect(LibraryLayout.sidebarShown(wanted: true, width: 1180, drawerOpen: true))
         #expect(!LibraryLayout.sidebarShown(wanted: false, width: 1600, drawerOpen: false))
     }
+
+    // MARK: Thread page
+
+    @Test func aRecordWithAnAnswerOpensOnTheAnswer() {
+        #expect(ThreadModeRule.opening(count: 1, isMedia: false, hasAnswer: true, focus: nil) == .answer)
+        #expect(ThreadModeRule.opening(count: 1, isMedia: true, hasAnswer: true, focus: nil) == .answer)
+    }
+
+    @Test func aRecordWithoutAnAnswerOpensOnItself() {
+        #expect(ThreadModeRule.opening(count: 1, isMedia: false, hasAnswer: false, focus: nil) == .transcript)
+    }
+
+    @Test func aPhotoOrClipWithoutAnAnswerOpensOnItsPhotos() {
+        #expect(ThreadModeRule.opening(count: 1, isMedia: true, hasAnswer: false, focus: nil) == .photos)
+    }
+
+    @Test func aFocusDecidesTheModeOfOneRecord() {
+        #expect(
+            ThreadModeRule.opening(count: 1, isMedia: false, hasAnswer: true, focus: .transcript(at: 754))
+                == .transcript)
+        #expect(
+            ThreadModeRule.opening(count: 1, isMedia: false, hasAnswer: true, focus: .transcript(at: nil))
+                == .transcript)
+        #expect(ThreadModeRule.opening(count: 1, isMedia: false, hasAnswer: false, focus: .answer) == .answer)
+        #expect(ThreadModeRule.opening(count: 1, isMedia: true, hasAnswer: true, focus: .transcript(at: 3)) == .photos)
+    }
+
+    @Test func severalRecordsAlwaysOpenOnTheAnswerAndKeepTheTranscriptInTheDrawer() {
+        for focus in [nil, .answer, .transcript(at: 12), .transcript(at: nil)] as [ThreadFocus?] {
+            for answered in [true, false] {
+                #expect(ThreadModeRule.opening(count: 3, isMedia: false, hasAnswer: answered, focus: focus) == .answer)
+            }
+        }
+        #expect(ThreadModeRule.choices(count: 3, isMedia: false).isEmpty)
+        #expect(ThreadModeRule.momentOpensDrawer(count: 3, mode: .answer))
+        #expect(ThreadModeRule.momentOpensDrawer(count: 3, mode: .transcript))
+    }
+
+    @Test func theHeaderOffersTheAnswerAndTheRecordItself() {
+        #expect(ThreadModeRule.choices(count: 1, isMedia: false) == [.answer, .transcript])
+        #expect(ThreadModeRule.choices(count: 1, isMedia: true) == [.answer, .photos])
+        #expect(ThreadMode.allCases.map(\.title) == ["Answer", "Transcript", "Photos"])
+    }
+
+    @Test func aMomentScrollsTheTranscriptButOpensTheDrawerBesideTheAnswer() {
+        #expect(!ThreadModeRule.momentOpensDrawer(count: 1, mode: .transcript))
+        #expect(ThreadModeRule.momentOpensDrawer(count: 1, mode: .answer))
+    }
+
+    @Test func theButtonToTheAnswerStartsASummaryWhenThereIsNone() {
+        #expect(ThreadModeRule.answerButton(hasAnswer: false) == "Summarize")
+        #expect(ThreadModeRule.answerButton(hasAnswer: true) == "Open answer")
+    }
+
+    @Test func aPageNamesItsThread() {
+        func title(_ count: Int, open: Bool = false, session: Bool = false, question: String? = nil) -> String {
+            ThreadText.title(
+                count: count, itemTitle: "Learn Python", isOpenSession: open, isSession: session,
+                firstQuestion: question, counted: "3 videos")
+        }
+        #expect(title(1) == "Learn Python")
+        #expect(title(3, open: true) == "This session")
+        #expect(title(3, session: true) == "Session · 3 items")
+        #expect(title(3, question: "Which tools?") == "Which tools?")
+        #expect(title(3) == "3 videos")
+    }
+
+    @Test func theScopeMenuSaysItOpensAnotherChat() {
+        #expect(ThreadText.onlyRow(title: "Learn Python") == "Only Learn Python · opens its own chat")
+        #expect(ThreadText.allRow(count: 3) == "All 3 · opens the shared chat")
+    }
+
+    @Test func theSelectionPageCountsWhatItAsksAbout() {
+        #expect(ThreadText.selected(1) == "1 item selected")
+        #expect(ThreadText.selected(2) == "2 items selected")
+        #expect(ThreadText.askAbout(ready: 2) == "Ask about 2")
+    }
+
+    @Test func aRecordListsTheChatsAcrossIt() {
+        let alone = chat(["a"], hoursAgo: 1)
+        let early = chat(["a", "b"], hoursAgo: 5)
+        let late = chat(["a", "b", "c"], hoursAgo: 2)
+        let other = chat(["b", "c"], hoursAgo: 1)
+        let empty = chat(["a", "c"], hoursAgo: 0, empty: true)
+        let found = ThreadText.chats(mentioning: "youtube:a", in: [alone, early, late, other, empty])
+        #expect(found.map(\.id) == [late.id, early.id])
+        #expect(ThreadText.inChats(found.count) == "In 2 chats")
+        #expect(ThreadText.inChats(1) == "In 1 chat")
+    }
 }

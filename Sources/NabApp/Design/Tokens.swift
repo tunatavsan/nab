@@ -212,6 +212,8 @@ enum LibraryMetrics {
     static let childIndent: CGFloat = 18
     static let chipHeight: CGFloat = 26
     static let chevronWidth: CGFloat = 14
+    /// The rail beside a record's transcript or photos: cover, chips and chapters.
+    static let railWidth: CGFloat = 280
 }
 
 /// Fixed geometry of the menu bar panel, so its height is known before SwiftUI lays it out and the
