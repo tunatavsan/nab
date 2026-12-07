@@ -1,5 +1,11 @@
 import Foundation
 
+/// Where the Ask shortcut goes when the window is not showing.
+public enum ShortcutTarget: Equatable, Sendable {
+    case conversation(String)
+    case frontTab
+}
+
 /// What the floating AI window asks about: the open session, or the newest video of the library.
 public enum AskScope: Sendable, Hashable {
     case session
@@ -89,17 +95,40 @@ public enum AskScope: Sendable, Hashable {
         public let spoken: String
     }
 
-    /// The hints under the field. With nothing said yet ⌘↩ summarizes, so it leads.
-    public static func hints(chatIsEmpty: Bool) -> [Hint] {
+    /// The hints under the field, for what the window shows now. With nothing said yet ⌘↩ summarizes, so it leads;
+    /// ⇥ only while the picker shows; while busy esc steps aside, ⌘W closes and ⌘. stops; ⌘O needs a record and ⌘C
+    /// an answer.
+    public static func hints(
+        chatIsEmpty: Bool, scopePickerVisible: Bool, busy: Bool, hasRecords: Bool, hasAnswer: Bool
+    ) -> [Hint] {
         var hints: [Hint] = []
         if chatIsEmpty { hints.append(Hint(key: "⌘↩", label: "Summarize", spoken: "Command Return summarizes.")) }
-        hints += [
-            Hint(key: "esc", label: "Close", spoken: "Escape closes."),
-            Hint(key: "⇥", label: "Switch scope", spoken: "Tab switches between this one and the session."),
-            Hint(key: "⌘O", label: "Open in library", spoken: "Command O opens the library."),
-            Hint(key: "⌘C", label: "Copy answer", spoken: "Command C copies the answer."),
-        ]
+        if scopePickerVisible {
+            hints.append(
+                Hint(key: "⇥", label: "Switch scope", spoken: "Tab switches between this one and the session."))
+        }
+        if busy {
+            hints.append(
+                Hint(key: "esc", label: "Step aside", spoken: "Escape steps aside; the answer keeps coming."))
+            hints.append(Hint(key: "⌘W", label: "Close", spoken: "Command W closes."))
+            hints.append(Hint(key: "⌘.", label: "Stop", spoken: "Command Period stops the answer."))
+        } else {
+            hints.append(Hint(key: "esc", label: "Close", spoken: "Escape closes."))
+        }
+        hints.append(Hint(key: "⌘P", label: "Pin", spoken: "Command P pins the window."))
+        if hasRecords {
+            hints.append(Hint(key: "⌘O", label: "Open in library", spoken: "Command O opens the library."))
+        }
+        if hasAnswer { hints.append(Hint(key: "⌘C", label: "Copy answer", spoken: "Command C copies the answer.")) }
         return hints
+    }
+
+    /// The pill's chat first; else the newest chat being written or not yet seen; else the front tab.
+    /// Both lists run newest to oldest, and a chat being written comes before one not yet seen.
+    public static func shortcutTarget(pill: String?, writing: [String], unseen: [String]) -> ShortcutTarget {
+        if let pill { return .conversation(pill) }
+        if let chat = writing.first ?? unseen.first { return .conversation(chat) }
+        return .frontTab
     }
 
     /// ⌘↩ and the Summarize button only start a summary on an empty chat that is not busy or waiting for a capture.

@@ -13,15 +13,19 @@ import Testing
     }
 
     @Test func summarizeLeadsTheHintsOnlyOnAnEmptyChat() {
-        #expect(
-            AskScope.hints(chatIsEmpty: true).first
-                == .init(key: "⌘↩", label: "Summarize", spoken: "Command Return summarizes."))
-        #expect(!AskScope.hints(chatIsEmpty: false).contains { $0.key == "⌘↩" })
-        #expect(AskScope.hints(chatIsEmpty: true).count == AskScope.hints(chatIsEmpty: false).count + 1)
+        func hints(empty: Bool) -> [AskScope.Hint] {
+            AskScope.hints(
+                chatIsEmpty: empty, scopePickerVisible: true, busy: false, hasRecords: true, hasAnswer: true)
+        }
+        #expect(hints(empty: true).first == .init(key: "⌘↩", label: "Summarize", spoken: "Command Return summarizes."))
+        #expect(!hints(empty: false).contains { $0.key == "⌘↩" })
+        #expect(hints(empty: true).count == hints(empty: false).count + 1)
     }
 
     @Test func switchHintDoesNotCallEverythingAVideo() {
-        let labels = AskScope.hints(chatIsEmpty: true).map { $0.label + $0.spoken }
+        let labels = AskScope.hints(
+            chatIsEmpty: true, scopePickerVisible: true, busy: true, hasRecords: true, hasAnswer: true
+        ).map { $0.label + $0.spoken }
         #expect(!labels.contains { $0.lowercased().contains("video") })
     }
 

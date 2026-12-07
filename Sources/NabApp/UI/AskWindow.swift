@@ -349,7 +349,10 @@ struct AskView: View {
             answerCell(ids, messages: messages, busy: busy)
             hairline
             composer(ids, busy: busy)
-            hints(chatIsEmpty: messages.isEmpty)
+            hints(
+                chatIsEmpty: messages.isEmpty, scopePickerVisible: model.showsPicker,
+                busy: assistant.isStreaming(ids) || assistant.isWaiting(ids), hasRecords: !ids.isEmpty,
+                hasAnswer: messages.contains { $0.role == .assistant && !$0.failed })
         }
         .padding(8)
         .frame(width: AskMetrics.width)
@@ -522,8 +525,12 @@ struct AskView: View {
 
     // MARK: Hints
 
-    private func hints(chatIsEmpty: Bool) -> some View {
-        let hints = AskScope.hints(chatIsEmpty: chatIsEmpty)
+    private func hints(chatIsEmpty: Bool, scopePickerVisible: Bool, busy: Bool, hasRecords: Bool, hasAnswer: Bool)
+        -> some View
+    {
+        let hints = AskScope.hints(
+            chatIsEmpty: chatIsEmpty, scopePickerVisible: scopePickerVisible, busy: busy, hasRecords: hasRecords,
+            hasAnswer: hasAnswer)
         return HStack(spacing: 16) {
             ForEach(hints, id: \.key) { hint($0.key, $0.label) }
         }
