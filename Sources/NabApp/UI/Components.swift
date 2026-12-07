@@ -294,7 +294,7 @@ struct Thumbnail: View {
         }
         .overlay(alignment: .topLeading) {
             switch badge {
-            case .clipboard: ClipboardPill().padding(8)
+            case .clipboard: ClipboardBadge().padding(8)
             case .index(let number):
                 Text("\(number)")
                     .font(Typeface.mono)
@@ -498,7 +498,7 @@ struct TimecodeChip: View {
     }
 }
 
-struct ClipboardPill: View {
+struct ClipboardBadge: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: "checkmark").font(Typeface.iconMicro)
@@ -700,7 +700,7 @@ struct SectionHeader: View {
 }
 
 /// The toolbar's search field. It only looks like one; a click opens the palette.
-struct SearchPill: View {
+struct SearchTerm: View {
     var placeholder = "Search titles, chats and transcripts"
     let action: () -> Void
     @State private var hovering = false

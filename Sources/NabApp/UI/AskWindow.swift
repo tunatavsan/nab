@@ -96,10 +96,8 @@ enum AskMetrics {
 final class AskWindowController {
     private let panel: FloatingPanel
     private let model = AskModel()
-    /// Where the window is: open, gone, or stepped aside to the pill. Every move goes through `AskPresence.next`.
+    /// Where the window is: open or gone. Every move goes through `AskPresence.next`.
     private(set) var presence = AskPresence.hidden
-    private let pill: FloatingPanel
-    private let pillModel = PillModel()
     private let center: CaptureCenter
     private let assistant: Assistant
     private let openLibrary: ([String]) -> Void
@@ -128,12 +126,6 @@ final class AskWindowController {
         panel = FloatingPanel(size: NSSize(width: AskMetrics.width, height: 360), cornerRadius: Radius.ring) {
             AskView(model: model, assistant: assistant, center: center)
         }
-        let pillModel = pillModel
-        pill = FloatingPanel(
-            size: NSSize(width: PillMetrics.height, height: PillMetrics.height), cornerRadius: Radius.ring
-        ) {
-            AskPill(model: pillModel, assistant: assistant, center: center)
-        }
         panel.title = "Ask Nab"
         panel.setAccessibilityLabel("Ask Nab")
         panel.isMovable = true
@@ -142,8 +134,6 @@ final class AskWindowController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.panelMoved() }
         }
-        pillModel.open = { [weak self] in self?.handle(.pillClick) }
-        pillModel.dismiss = { [weak self] in self?.handle(.pillDismiss) }
         model.cite = { [weak self] in self?.open($0) }
         model.openSettings = { [weak self] in
             self?.close()
@@ -168,8 +158,6 @@ final class AskWindowController {
     /// `holdsSummary` (and with a `draft`, which only fills the field) nothing is sent until the user asks. A `focus`
     /// is the record the shortcut nabbed from the front tab: the scope starts on it whatever the session holds.
     func show(ids: [String]? = nil, focus: String? = nil, draft: String? = nil, holdsSummary: Bool = false) {
-        // A new opening turns the pill back into the window; the pill's answer keeps coming (T2.4).
-        if case .pill = presence { hidePill() }
         model.choosing = false
         refresh()
         model.lockState.reset()
@@ -208,45 +196,23 @@ final class AskWindowController {
         presentWindow()
     }
 
-    /// The close command (⌘W, the close button, "Later", a trip to Settings or the library): the window goes and no
-    /// pill comes, whatever is being written. A pill on screen stays.
+    /// The close command (⌘W, the close button, "Later", a trip to Settings or the library): the window goes,
+    /// whatever is being written; the answer keeps coming.
     func close() {
         if presence == .window { handle(.closeCommand) }
     }
 
-    /// Every way the window or its pill moves: the event and what the window knows go through the table.
+    /// Every way the window moves: the event and what the window knows go through the table.
     func handle(_ event: AskEvent) {
-        let ids = presence == .window ? model.ids : pillModel.ids
         let context = AskContext(
-            busy: assistant.isStreaming(ids) || assistant.isWaiting(ids), pinned: model.isPinned,
-            sinceCitation: lastCitation.map { Date.now.timeIntervalSince($0) })
+            pinned: model.isPinned, sinceCitation: lastCitation.map { Date.now.timeIntervalSince($0) })
         let next = AskPresence.next(presence, event, context)
-        UIProbe.log("ask event=\(event) pinned=\(model.isPinned) busy=\(context.busy) next=\(next)")
+        UIProbe.log("ask event=\(event) pinned=\(model.isPinned) next=\(next)")
         guard next != presence else { return }
-        switch (presence, next) {
-        case (.window, .pill(let phase)): stepAside(phase)
-        case (.window, .hidden): hideWindow()
-        case (.pill, .window):
-            hidePill()
-            // The same chat, where the window was: `show()` is not called, so nothing about the scope changes.
-            presentWindow()
-            logPlace("pill return")
-        case (.pill, .hidden):
-            if event == .pillDismiss { assistant.markSeen(Conversation.id(for: pillModel.ids)) }
-            hidePill()
-            become(.hidden, chat: pillModel.ids)
-        case (.pill, .pill(let phase)):
-            pillModel.phase = phase
-            become(next, chat: pillModel.ids)
-            if phase == .ready, pill.pulse() { UIProbe.log("pill pulse") }
-        default: break
+        switch next {
+        case .hidden: hideWindow()
+        case .window: presentWindow()
         }
-    }
-
-    /// An answer ended; the pill on its chat turns ready or failed.
-    func answerEnded(chat: String, failed: Bool) {
-        guard case .pill = presence, Conversation.id(for: pillModel.ids) == chat else { return }
-        handle(.answerFinished(failed: failed))
     }
 
     /// The window is on screen on this chat.
@@ -271,31 +237,6 @@ final class AskWindowController {
         become(.hidden, chat: model.ids)
     }
 
-    /// Busy and sent away: the window goes and the pill comes, on the screen the window was on.
-    private func stepAside(_ phase: PillPhase) {
-        let screen = panel.screen
-        removeMonitors()
-        model.choosing = false
-        model.onScreen = false
-        pillModel.ids = model.ids
-        pillModel.phase = phase
-        panel.dismiss(probe: "ask.close")
-        placePill(on: screen)
-        pill.present(probe: "pill.open")
-        become(.pill(phase), chat: pillModel.ids)
-        // The pill's text is laid out on the next pass; size it again then.
-        DispatchQueue.main.async { [weak self] in self?.placePill(on: screen) }
-    }
-
-    private func placePill(on screen: NSScreen?) {
-        pill.fitContent()
-        pill.placeTopCenter(offset: PillMetrics.topOffset, on: screen)
-    }
-
-    private func hidePill() {
-        pill.dismiss(probe: "pill.close")
-    }
-
     private func become(_ next: AskPresence, chat ids: [String]) {
         let changed = next != presence
         presence = next
@@ -306,10 +247,8 @@ final class AskWindowController {
             switch next {
             case .hidden: "hidden"
             case .window: "window"
-            case .pill(let phase): "pill(\(phase))"
             }
         UIProbe.log("ask presence=\(name) chat=\(Conversation.id(for: ids)) draft=\(model.draft.count)")
-        if case .pill(let phase) = next { UIProbe.log("pill phase=\(phase)") }
     }
 
     #if DEBUG
@@ -321,8 +260,6 @@ final class AskWindowController {
             case "escape": handle(.escape)
             case "close": handle(.closeCommand)
             case "outside": handle(.outsideClick)
-            case "pill": handle(.pillClick)
-            case "dismiss": handle(.pillDismiss)
             case "summarize": summarizeNow()
             case "strip":
                 let rows = AskLayout.strip(
@@ -351,7 +288,7 @@ final class AskWindowController {
         }
     #endif
 
-    /// A click outside: a busy window steps aside to the pill, an idle one closes, unless the click is what following
+    /// A click outside closes the window, unless the click is what following
     /// a timecode just caused (the browser coming forward, the Automation prompt it can raise, the player or the
     /// library opening).
     private func closeForOutsideClick() {

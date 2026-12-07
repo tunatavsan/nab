@@ -57,7 +57,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return false }
             return askWindow.shows(chat: chat) || library?.shows(chat: chat) == true
         }
-        assistant.answerEnded = { [weak self] chat, failed in self?.askWindow.answerEnded(chat: chat, failed: failed) }
+        assistant.seen = { [weak self] chat in
+            if self?.center.toast?.answer?.chat == chat { self?.center.dismissToast() }
+        }
+        assistant.answerEnded = { [weak self] chat, failed in self?.answerEnded(chat: chat, failed: failed) }
         PlaybackRouter.shared.title = { [weak self] id in self?.center.entry(id)?.title }
         PlaybackRouter.shared.showInLibrary = { [weak self] id, seconds in
             self?.libraryWindow().showVideo(id, at: seconds)
@@ -66,7 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             center: center, anchor: { [weak self] in self?.status.anchorRect },
             openLibrary: { [weak self] id in self?.showLibrary(select: id) },
             openSession: { [weak self] in self?.libraryWindow().showCurrentSession() },
-            ask: { [weak self] ids in self?.ask(ids) })
+            ask: { [weak self] ids in self?.ask(ids) },
+            openAnswer: { [weak self] answer in self?.openAnswerCard(answer) },
+            dismissAnswer: { [weak self] answer in self?.dismissAnswerCard(answer) })
         registerShortcuts()
         Task {
             await center.load()
@@ -108,25 +113,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
     }
 
-    /// ⌃⌥S. With the window or its pill on screen, the table decides (a busy window steps aside, the pill comes
-    /// back as the window). Otherwise, in order (A-3): the newest chat with an answer being written or not yet
-    /// seen; else the front tab, nabbed like ⌃⌥N does (no copy) with the window on that one record, or the session,
-    /// or the latest record. Only the last way reads the front tab. Nothing is sent.
+    /// ⌃⌥S. With the window on screen it closes. Otherwise, in order (T2.3): the front tab's record (nabbed like ⌃⌥N
+    /// does, no copy, and quiet when it is already in the library); else the newest chat with an answer being written
+    /// or not yet seen; else the session or the latest record. The window opens on that chat as it was; nothing is
+    /// sent.
     private func askShortcut() {
         if askWindow.presence != .hidden { return askWindow.handle(.shortcut) }
-        if case .conversation(let chat) = AskScope.shortcutTarget(
-            pill: nil, writing: assistant.writing, unseen: assistant.unseenChats),
-            let ids = assistant.entryIDs(ofChat: chat), !ids.isEmpty
-        {
-            return askWindow.show(ids: ids, holdsSummary: true)
-        }
         Task {
-            if let front = await center.nabFrontTabForAsk() {
-                askWindow.show(focus: front, holdsSummary: true)
-            } else {
+            let front = await center.nabFrontTabForAsk()
+            switch AskScope.shortcutTarget(
+                frontTab: front, writing: assistant.writing, unseen: assistant.unseenChats)
+            {
+            case .entry(let id):
+                askWindow.show(focus: id, holdsSummary: true)
+            case .conversation(let chat):
+                if let ids = assistant.entryIDs(ofChat: chat), !ids.isEmpty {
+                    askWindow.show(ids: ids, holdsSummary: true)
+                } else {
+                    ask(center.sessionSummaryIDs())
+                }
+            case .session:
                 ask(center.sessionSummaryIDs())
             }
         }
+    }
+
+    /// An answer ended. When no surface shows its chat (`Assistant` left it unseen), the rack says so.
+    private func answerEnded(chat: String, failed: Bool) {
+        guard assistant.unseenChats.contains(chat), let ids = assistant.entryIDs(ofChat: chat), !ids.isEmpty else {
+            return
+        }
+        let summary = assistant.conversation(ids)?.messages.last { $0.role == .user }?.isSummaryRequest ?? false
+        center.showAnswerCard(chat: chat, entryIDs: ids, summary: summary, failed: failed)
+    }
+
+    /// A tap on the answer card: the Ask window opens on that chat (it marks the answer seen).
+    private func openAnswerCard(_ answer: CaptureCenter.Toast.Answer) {
+        center.dismissToast()
+        askWindow.show(ids: answer.ids, holdsSummary: true)
+    }
+
+    /// The card's ✕: the answer counts as seen.
+    private func dismissAnswerCard(_ answer: CaptureCenter.Toast.Answer) {
+        assistant.markSeen(answer.chat)
+        center.dismissToast()
     }
 
     #if DEBUG
@@ -150,6 +180,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
             guard parts.count == 2 else { return }
             switch (parts[0], parts[1]) {
+            case ("ask", "card"):
+                if let answer = center.toast?.answer { openAnswerCard(answer) } else { UIProbe.log("hook no=ask:card") }
+            case ("ask", "card:dismiss"):
+                if let answer = center.toast?.answer {
+                    dismissAnswerCard(answer)
+                } else {
+                    UIProbe.log("hook no=ask:card:dismiss")
+                }
             case ("ask", let event): askWindow.simulate(event)
             case ("lib", let event): libraryWindow().simulate(event)
             case ("panel", "open"): status.show()

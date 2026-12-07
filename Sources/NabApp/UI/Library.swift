@@ -404,7 +404,7 @@ struct LibraryView: View {
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .principal) {
-            SearchPill { model.searchQuery = "" }
+            SearchTerm { model.searchQuery = "" }
                 .libraryCell()
                 .keyboardShortcut("k", modifiers: .command)
         }

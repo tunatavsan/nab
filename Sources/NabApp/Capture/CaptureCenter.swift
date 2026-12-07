@@ -16,10 +16,25 @@ final class CaptureCenter {
         var saveAgain: [String] = []
         /// Changes on every update so the toast re-lands even when the text repeats.
         var pulse = 0
+        /// Set when the card is an answer that ended while its chat was shown nowhere (T2.4).
+        var answer: Answer?
+
+        struct Answer: Equatable {
+            var chat: String
+            var ids: [String]
+            var summary: Bool
+            var failed: Bool
+        }
     }
 
     private(set) var entries: [Entry] = []
-    private(set) var toast: Toast?
+    private(set) var toast: Toast? {
+        didSet {
+            // An answer card that is replaced or leaves (by itself, by a tap or by its ✕) is gone.
+            guard let old = oldValue?.answer, toast?.answer?.chat != old.chat else { return }
+            UIProbe.log("rack answer=\(old.chat) state=gone")
+        }
+    }
     var inFlight: Int { entries.filter { $0.phase == .fetching || $0.phase == .saving }.count }
     var tray: [Entry] { entries.filter(\.inTray) }
     /// The open session's entries, newest first. `inTray` means "in the open session".
@@ -680,7 +695,23 @@ final class CaptureCenter {
         UIProbe.log("toast=\(next.title)")
         toastDismissal?.cancel()
         guard !hold, !toastHovered else { return }
-        scheduleDismissal(after: next.tone == .failed ? 3.6 : 2.2)
+        scheduleDismissal(after: next.answer != nil ? Self.answerCardSeconds : next.tone == .failed ? 3.6 : 2.2)
+    }
+
+    /// How long an answer's card stays when the pointer is not on it (T2.4).
+    static let answerCardSeconds = 8.0
+
+    /// The answer of `chat` ended while no window showed it: one card under the menu bar icon says so. A newer
+    /// card takes the place of an older one, and any capture card does the same to it.
+    func showAnswerCard(chat: String, entryIDs ids: [String], summary: Bool, failed: Bool) {
+        let entries = ids.compactMap { entry($0) }
+        let title = AnswerCardText.title(names: entries.map(\.title))
+        var card = Toast(
+            tone: failed ? .failed : .done, title: title,
+            detail: AnswerCardText.status(failed: failed, summary: summary), thumbnail: entries.first?.thumbnailURL)
+        card.answer = .init(chat: chat, ids: ids, summary: summary, failed: failed)
+        show(card)
+        UIProbe.log("rack answer=\(chat) state=\(failed ? "failed" : "ready")")
     }
 
     private func scheduleDismissal(after seconds: Double) {
@@ -699,7 +730,7 @@ final class CaptureCenter {
         guard toast != nil else { return }
         if hovering {
             toastDismissal?.cancel()
-        } else if inFlight == 0 {
+        } else if inFlight == 0 || toast?.answer != nil {
             // While fetches run the next update schedules the dismissal itself.
             scheduleDismissal(after: 1.5)
         }

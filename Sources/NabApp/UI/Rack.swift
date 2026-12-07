@@ -3,7 +3,8 @@ import NabCore
 import SwiftUI
 
 /// What the shortcuts just did, under the menu bar icon, without taking focus: one glass card that is
-/// fetching or saving, on the clipboard, a stack for a session of several items, or a plain message. The window
+/// fetching or saving, on the clipboard, a stack for a session of several items, an answer that just ended, or a
+/// plain message. The window
 /// drops in and lifts out with the same Core Animation spring as the panel; the card inside changes with a
 /// SwiftUI spring and the window's height follows it.
 @MainActor
@@ -16,7 +17,9 @@ final class RackController {
 
     init(
         center: CaptureCenter, anchor: @escaping () -> NSRect?, openLibrary: @escaping (String?) -> Void,
-        openSession: @escaping () -> Void, ask: @escaping ([String]) -> Void
+        openSession: @escaping () -> Void, ask: @escaping ([String]) -> Void,
+        openAnswer: @escaping (CaptureCenter.Toast.Answer) -> Void,
+        dismissAnswer: @escaping (CaptureCenter.Toast.Answer) -> Void
     ) {
         self.center = center
         self.anchor = anchor
@@ -26,7 +29,7 @@ final class RackController {
         ) {
             RackView(
                 center: center, presentation: presentation, openLibrary: openLibrary, openSession: openSession,
-                ask: ask)
+                ask: ask, openAnswer: openAnswer, dismissAnswer: dismissAnswer)
         }
         observe { [weak self] in self?.sync() }
     }
@@ -71,7 +74,7 @@ final class RackPresentation {
 
 /// Which card the rack shows, derived from the latest toast and the open session.
 struct RackCard: Equatable {
-    enum Kind: Equatable { case fetching, ready, stack, message }
+    enum Kind: Equatable { case fetching, ready, stack, message, answer }
 
     var kind: Kind
     /// The item the card is about, if any.
@@ -80,6 +83,7 @@ struct RackCard: Equatable {
     @MainActor
     static func resolve(toast: CaptureCenter.Toast?, session: [Entry]) -> RackCard {
         guard let toast else { return RackCard(kind: .message) }
+        if toast.answer != nil { return RackCard(kind: .answer) }
         let match = session.first { $0.title == toast.title && $0.thumbnailURL == toast.thumbnail }
         switch toast.tone {
         case .working:
@@ -113,7 +117,7 @@ enum RackMetrics {
         switch kind {
         case .fetching: cardPadding * 2 + thumbHeight + 10 + 3
         case .ready: 78
-        case .message: cardPadding * 2 + thumbHeight
+        case .message, .answer: cardPadding * 2 + thumbHeight
         case .stack: cardPadding * 2 + 34 + 10 + 30 + peek * 2
         }
     }
@@ -127,6 +131,8 @@ private struct RackView: View {
     let openLibrary: (String?) -> Void
     let openSession: () -> Void
     let ask: ([String]) -> Void
+    let openAnswer: (CaptureCenter.Toast.Answer) -> Void
+    let dismissAnswer: (CaptureCenter.Toast.Answer) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Kept so the content stays while the window lifts out.
     @State private var lastToast: CaptureCenter.Toast?
@@ -181,6 +187,12 @@ private struct RackView: View {
             .onTapGesture {
                 center.dismissToast()
                 openSession()
+            }
+        case .answer:
+            if let answer = toast.answer {
+                AnswerCard(
+                    toast: toast, answer: answer, entry: answer.ids.first.flatMap { center.entry($0) },
+                    open: { openAnswer(answer) }, dismiss: { dismissAnswer(answer) })
             }
         case .message:
             MessageCard(toast: toast) { center.saveAgain(toast.saveAgain) }
@@ -326,6 +338,56 @@ private struct ReadyCard: View {
         }
         .font(Typeface.meta)
         .lineLimit(1)
+    }
+}
+
+/// An answer that ended while its chat was shown nowhere: the first record's picture, its title, what happened and
+/// a ✕. A tap opens the Ask window on that chat; the ✕ takes the answer off the unseen list.
+private struct AnswerCard: View {
+    let toast: CaptureCenter.Toast
+    let answer: CaptureCenter.Toast.Answer
+    let entry: Entry?
+    let open: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        CardSurface(kind: .answer) {
+            HStack(spacing: 10) {
+                Button(action: open) {
+                    HStack(spacing: 10) {
+                        RackThumb(covers: entry?.cardCovers ?? [toast.thumbnail].compactMap { $0 })
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(toast.title).font(Typeface.rowTitle).foregroundStyle(Palette.ink).lineLimit(1)
+                            status
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(AnswerCardText.accessibilityLabel(title: toast.title, status: toast.detail))
+                Button(action: dismiss) {
+                    Image(systemName: "xmark").font(Typeface.iconSmall).foregroundStyle(Palette.inkTertiary)
+                        .frame(width: Space.l, height: Space.l)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+                .help("Dismiss")
+            }
+        }
+        .frameProbe("toast.update", Double(toast.pulse))
+    }
+
+    @ViewBuilder private var status: some View {
+        if answer.failed {
+            Text(toast.detail).font(Typeface.meta).foregroundStyle(Palette.error).lineLimit(1)
+        } else {
+            HStack(spacing: Space.xs) {
+                Circle().fill(Palette.accent).frame(width: Space.s, height: Space.s)
+                Text(toast.detail).font(Typeface.meta).foregroundStyle(Palette.inkSecondary).lineLimit(1)
+            }
+        }
     }
 }
 

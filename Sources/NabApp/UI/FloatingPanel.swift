@@ -92,14 +92,6 @@ final class FloatingPanel: NSPanel {
         invalidateShadow()
     }
 
-    /// Plays one swell on the content (`LightMotion.pulse`), unless Reduce Motion is on. True when it played.
-    @discardableResult
-    func pulse(reduceMotion: Bool = LightMotion.reduceMotion) -> Bool {
-        guard !reduceMotion, let layer = host.layer else { return false }
-        layer.add(LightMotion.pulse(size: host.bounds.size), forKey: "nab.pulse")
-        return true
-    }
-
     /// Changes height in one step, keeping the top edge where it is, unless the bottom would go below the screen's
     /// visible frame: then the whole panel moves up by what is missing.
     func setHeight(_ height: CGFloat) {

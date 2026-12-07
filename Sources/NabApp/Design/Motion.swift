@@ -136,22 +136,6 @@ enum LightMotion {
         return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    /// One swell of the pill when its answer is ready: up a little around its centre and back, once. The layer's
-    /// origin is bottom-left, so the scale carries its own translation.
-    static func pulse(size: CGSize) -> CAKeyframeAnimation {
-        func scaled(_ s: CGFloat) -> NSValue {
-            let t = CATransform3DMakeTranslation((1 - s) * size.width / 2, (1 - s) * size.height / 2, 0)
-            return NSValue(caTransform3D: CATransform3DScale(t, s, s, 1))
-        }
-        let pulse = CAKeyframeAnimation(keyPath: "transform")
-        pulse.values = [scaled(1), scaled(1.06), scaled(1)]
-        pulse.keyTimes = [0, 0.4, 1]
-        pulse.duration = 0.42
-        pulse.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
-        pulse.preferredFrameRateRange = WindowMotion.frameRate
-        return pulse
-    }
-
     static func breathe() -> CABasicAnimation {
         let breathe = CABasicAnimation(keyPath: "opacity")
         breathe.fromValue = 1

@@ -735,7 +735,7 @@ private struct VideoCover: View {
                         .opacity(hovering ? 1 : 0)
                         .scaleEffect(hovering ? 1 : 0.85)
                 }
-                .overlay(alignment: .topLeading) { if onClipboard { ClipboardPill().padding(8) } }
+                .overlay(alignment: .topLeading) { if onClipboard { ClipboardBadge().padding(8) } }
                 .overlay(alignment: .bottomTrailing) {
                     if !entry.durationText.isEmpty {
                         Text(entry.durationText)

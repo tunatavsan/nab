@@ -28,8 +28,10 @@ final class Assistant {
     }
     /// Whether a surface shows the chat now: the Ask window on it, or its page in the library. Set by the app delegate.
     @ObservationIgnored var isShown: (String) -> Bool = { _ in false }
-    /// An answer of the chat ended (failed or not); the Ask window's pill follows it. Set by the app delegate.
+    /// An answer of the chat ended (failed or not); the rack's answer card follows it. Set by the app delegate.
     @ObservationIgnored var answerEnded: (String, Bool) -> Void = { _, _ in }
+    /// A chat's answer left the unseen list (a surface showed it or its card was dismissed); the rack's card for it goes.
+    @ObservationIgnored var seen: (String) -> Void = { _ in }
     /// Questions typed while their record was still being read, by chat. They go out by themselves when the capture
     /// arrives, even if the window that took them is gone; kept in memory only.
     private(set) var waiting: [String: ChatMessage] = [:]
@@ -171,7 +173,9 @@ final class Assistant {
 
     /// A surface shows the chat: its answer is seen.
     func markSeen(_ chat: String) {
-        if unseen.contains(chat) { unseen.remove(chat) }
+        guard unseen.contains(chat) else { return }
+        unseen.remove(chat)
+        seen(chat)
     }
 
     /// Chats with an answer being written, newest first.
@@ -489,7 +493,7 @@ final class Assistant {
     ) {
         tasks[id] = nil
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // A cancelled answer only reaches a pill when its chat was cleared or removed: the pill says it failed.
+        // A cancelled answer is never unseen, so it gets no card.
         let failed = cancelled || failure != nil || text.isEmpty
         // Before the stream counts as over, so the status goes from working straight to unseen.
         if !cancelled, !isShown(id) { unseen.insert(id) }
@@ -506,7 +510,6 @@ final class Assistant {
                 message.text = text
             }
         }
-        // Also when the chat is gone, so a pill on it never keeps saying it is working.
         answerEnded(id, failed)
         guard var conversation = byID[id] else { return }
         conversation.updatedAt = .now
