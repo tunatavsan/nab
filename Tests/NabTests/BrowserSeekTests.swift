@@ -21,6 +21,8 @@ struct BrowserSeekTests {
                 bundleID: "com.google.Chrome", family: .chromium, videoID: id, action: .script(seconds: 372)))
         #expect(source.contains("youtu.be/\(id)"))
         #expect(source.contains("v=\(id)"))
+        #expect(source.contains("considering case\nset shown to "))
+        #expect(source.contains("end considering\nif shown then"))
         #expect(
             source.contains(
                 "execute t javascript \"var v=document.querySelector('video');if(v){v.currentTime=372;v.play();}\""))

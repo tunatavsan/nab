@@ -16,7 +16,7 @@ enum BrowserSeek {
                 let source = BrowserSeekScript.source(
                     bundleID: browser.id, family: browser.family, videoID: videoID, action: action)
             else { return .failed }
-            let answer = await execute(source)
+            let answer = await BrowserBridge.execute(source)
             switch answer {
             case BrowserSeekScript.Outcome.done.rawValue: return .done
             case BrowserSeekScript.Outcome.scriptDenied.rawValue: return .scriptDenied
@@ -25,15 +25,5 @@ enum BrowserSeek {
             }
         }
         return outcome
-    }
-
-    private static func execute(_ source: String) async -> String? {
-        await withCheckedContinuation { continuation in
-            BrowserBridge.queue.async {
-                var error: NSDictionary?
-                let output = NSAppleScript(source: source)?.executeAndReturnError(&error).stringValue
-                continuation.resume(returning: error == nil ? output : nil)
-            }
-        }
     }
 }

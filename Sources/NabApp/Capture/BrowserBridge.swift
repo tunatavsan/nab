@@ -100,6 +100,17 @@ enum BrowserBridge {
 }
 
 extension BrowserBridge {
+    /// Runs a finished script on the serial queue and returns what it printed, or nil when it failed.
+    static func execute(_ source: String) async -> String? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                var error: NSDictionary?
+                let output = NSAppleScript(source: source)?.executeAndReturnError(&error).stringValue
+                continuation.resume(returning: error == nil ? output : nil)
+            }
+        }
+    }
+
     /// -1743 is a refused permission. -1712 (event timeout) is what the very first request looks like while the
     /// Automation prompt still waits for an answer, so it points at the permission too instead of a dead browser.
     fileprivate static func failure(code: Int, browser: String) -> NabBridgeError {

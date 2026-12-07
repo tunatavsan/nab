@@ -6,7 +6,7 @@ agent (`LSUIElement`): it lives in the menu bar and shows a Dock icon only while
 | Target | Depends on | Contents |
 | --- | --- | --- |
 | `NabCore` | Foundation, CryptoKit, AVFoundation, ImageIO | `Capture` with its transcript and its `Media` (photos and clips), `SourceProvider` and `SourceRegistry`, `ContextPack`, `CopyPayload`, `Conversation`, `Citation`, `LibraryStore`, `Gate`, the media pipeline (`MediaFolder`, `MediaFileName`, `MediaDownloader`, `MediaProbe`), and the pure logic behind the interface: `HomeLayout`, `HomeGrid`, `LibrarySearch`, `TranscriptSearch`, `AskScope`, `ChatStamp`, `RackText` and `SessionGrouping`. |
-| `NabYouTube` | `NabCore` | `YouTubeSource`: link parsing, the player request, caption tracks, captions and chapters. |
+| `NabYouTube` | `NabCore` | `YouTubeSource`: link parsing, the player request, caption tracks, captions and chapters. `YouTubePage`: the same read from the browser tab, for a video that needs an account. |
 | `NabPinterest` | `NabCore` | `PinterestSource`: link parsing, share links, the pin request and its page fallback, and the choice of the best photo or clip. |
 | `NabSources` | `NabCore`, `NabYouTube`, `NabPinterest` | `SourceRegistry.standard`: the one list of sources. |
 | `NabAI` | `NabCore` | `AISettings`, `ProviderKind`, `Keychain` and `AIClient`, which streams one assistant turn from any provider; `ModelNames`, `ModelChoices` and `ProviderInfo` (provider status and probe) feed the settings page. |
@@ -39,6 +39,22 @@ disk. Everything else in it can be tested with plain values.
    it, then the automatic one, and downloads it as `json3`. Chapters are parsed from the description the way YouTube
    derives them. Each request is hedged: if it has not answered in 0.45 seconds, a second copy goes out on a separate
    connection pool and the first answer wins.
+
+   When YouTube refuses the video to that request with a status an account can lift (`LOGIN_REQUIRED`, `UNPLAYABLE`
+   and the age and content checks; a video that is gone answers `ERROR`), the app's `YouTubeSource` hands it to
+   `YouTubePage`. The source cannot reach a browser itself: it is given a `BrowserTabReader` (`NabCore`), which the
+   app fills with `BrowserTab` and the CLI leaves empty. `BrowserTabScript` builds an AppleScript that finds the tab
+   whose address carries the video's id (compared with case, since ids differ by it) and runs one of
+   `YouTubePage`'s scripts in it, without raising the tab. The first script returns the parts of the page player's
+   own answer that `Player` decodes, so the same code picks the caption track. The web player's caption links answer
+   only with a proof-of-origin token, so the second script has the page fetch the chosen track with the token from
+   the player's own captions request (found among the page's resource timings; if the player has made none, captions
+   are switched on for a moment and put back), and a third collects the lines. The tab is found again for every
+   script, so a read is a `Script.Job`: the second script answers only while the page's player holds the job's
+   video, and leaves the answer under a name made of the video's id and a random part that the third script asks
+   for, so one read never collects another's lines. A page script is written with single quotes and no backslash,
+   takes only a checked video id, that name and a track number, and is refused by `BrowserTabScript` if it could
+   leave its AppleScript string.
 6. A pin is read by `PinterestSource` (see Reading a pin). Its photos and clips are then saved to disk (see Saving
    photos and clips) while the entry shows **Saving…**.
 7. The finished `Capture` is saved by `LibraryStore` as one JSON file per entry in
@@ -325,13 +341,15 @@ To add one:
    in `summary` and either a `transcript` (an item read as text) or `media` (an item kept as photos and clips). The
    library, the pages, the context pack, the chat, copy and drag, and the CLI work from those fields and never ask
    which source made them.
-2. Add the target to `Package.swift`, and one line to `SourceRegistry.standard` in `Sources/NabSources/Standard.swift`:
+2. Add the target to `Package.swift`, and one line to the list in `Sources/NabSources/Standard.swift`:
 
    ```swift
-   public static let standard = SourceRegistry([
-       YouTubeSource(),
-       PinterestSource(),
-   ])
+   public static func standard(tab: BrowserTabReader?) -> SourceRegistry {
+       SourceRegistry([
+           YouTubeSource(tab: tab),
+           PinterestSource(),
+       ])
+   }
    ```
 
    The app and the CLI both read this list, so there is no second registration.

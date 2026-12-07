@@ -46,7 +46,8 @@ final class CaptureCenter {
         removals.onDue = { [weak self] groups in self?.removalsDue(groups) }
     }
 
-    let registry = SourceRegistry.standard
+    /// The standard sources, with the browser tab as a second way in for a video YouTube gives only to its viewer.
+    let registry = SourceRegistry.standard(tab: BrowserTab.reader)
     let store = LibraryStore()
     private let gate = Gate(limit: 6)
     private var toastDismissal: Task<Void, Never>?

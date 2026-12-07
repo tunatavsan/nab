@@ -101,6 +101,19 @@ Settings shows whether the command is installed and signed in, with the official
 an effort menu next to the model. The first summary you start without having picked a provider asks you to pick one,
 then runs.
 
+### Videos that need your account
+
+YouTube gives some videos only to a signed-in viewer, such as members-only and age-restricted videos. Nab has no
+account, so it reads such a video in the browser tab where you are watching it. Open the video, let it start, and
+press ⌃⌥N as usual. Nab asks the page for the video's details and its captions; your account, your password and your
+cookies stay in the browser. While it reads, captions may switch on, or off and on again, for a moment.
+
+This needs **Allow JavaScript from Apple Events** in the browser, which is off by default: **View › Developer** in
+Chrome and browsers built on it, **Settings › Developer** in Safari. The setting lets any app you have allowed to
+control the browser run scripts in its pages, so turn it on only if you want this. Without it, or when the video is
+not open in a tab, Nab says what is missing and shows YouTube's own reason. The `nab` command has no browser and
+reads only videos that need no account.
+
 ### Photos and clips
 
 Pinterest items are saved as files. The folder is **~/Downloads/Nab** unless you pick another one in **Settings ›
@@ -126,16 +139,18 @@ is reported, not saved. Music in an idea pin is not saved.
 
 | Permission | Needed for |
 | --- | --- |
-| Automation (your browser) | Reading the address and title of the front tab when you press ⌃⌥N, and, when videos play in the browser, finding the video's tab and moving it to the moment. macOS asks the first time. |
+| Automation (your browser) | Reading the address and title of the front tab when you press ⌃⌥N; when videos play in the browser, finding the video's tab and moving it to the moment; and reading a video YouTube gives only to a signed-in viewer from the tab that is playing it. macOS asks the first time. |
 
 You can review it in **System Settings › Privacy & Security › Automation**.
 
 ### What leaves your Mac
 
 Nab sends requests to YouTube to read a video, to Pinterest to read a pin and download its photos and clips, and to
-the AI provider you choose when you summarize or ask a question. The Pinterest requests carry no cookie and no
-account: Nab never signs in and never reads your browser's cookies. They go to `www.pinterest.com` (the pin's
-details), `api.pinterest.com` (to follow a `pin.it` share link) and `pinimg.com` hosts (the files).
+the AI provider you choose when you summarize or ask a question. The requests Nab makes to read a video or a pin
+carry no cookie and no account, and Nab never reads your browser's cookies. A video that needs your account is read
+by its own page in your browser, which makes one more captions request there, like the ones its player makes. The
+Pinterest requests go to `www.pinterest.com` (the pin's details), `api.pinterest.com` (to follow a `pin.it` share
+link) and `pinimg.com` hosts (the files).
 The provider receives the item's details and your chat with it: a video's transcript, or a pin's title and
 description. A pin's photos and clips are not sent to the provider. Its context pack names each saved file, never the
 folder it is in. Nab has no account, no analytics and no server of its own. Your library and chats are stored as JSON
@@ -220,8 +235,9 @@ For debugging, `NAB_DATA_DIR` points Nab at another data folder, and `NAB_OPEN='
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how a capture and a chat flow through these parts, and how to add a new
 source.
 
-Nab reads YouTube through the same player interface the YouTube app uses, and Pinterest through the requests its
-signed-out web pages make. Neither is a public API and either can change; when one does, `YouTubeSource` or
+Nab reads YouTube through the same player interface the YouTube app uses (and, for a video that needs your account,
+through the player of the page you have open), and Pinterest through the requests its signed-out web pages make.
+Neither is a public API and either can change; when one does, `YouTubeSource` or
 `PinterestSource` is the one place to update. Nab is not affiliated with YouTube, Google or Pinterest.
 
 ## Roadmap

@@ -62,7 +62,22 @@ Out** removes the Google and YouTube records from that store. Nab never sees the
 When videos play in the browser, Nab asks the browser over AppleScript for its tabs' addresses and looks for the one
 whose address carries the video's id. In that tab only, it sets the video's position with a line of JavaScript that
 contains nothing but a number, or, when the browser does not allow JavaScript from Apple Events, reloads that tab at
-the moment. It does not read page contents, and it does not touch other tabs.
+the moment. It does not read page contents there, and it does not touch other tabs.
+
+One case does read a page. When YouTube refuses a video to Nab's own request because it wants a signed-in viewer
+(members-only, age-restricted), Nab looks for the tab whose address carries that video's id and, in that tab
+only, runs fixed scripts of its own. They take nothing from outside but that video's id, a random name for the
+answer and a track number. They read the player's answer for that video (whether you may play it, its id, title,
+channel, description, length, view count, keywords, thumbnail addresses, and the lists of caption and audio tracks)
+and have the page fetch one caption track with the token the page's player already uses, which is one more captions
+request from the page. To get that token they may switch captions on for a moment, or off and on again when they
+were already on, and put them back. They answer only while the page's player holds that same video. What comes back
+to Nab is those details and the caption lines. The token, the caption links, your cookies and your account never
+leave the browser, and the tab is not raised, reloaded or navigated. The scripts keep nothing in the page: the
+answer is removed when Nab collects it, or twenty seconds later. This works only when the browser allows JavaScript
+from Apple Events, a setting that is off by default and that lets every app you allowed to control the browser run
+scripts in its pages; Nab never changes it, and without it shows YouTube's reason and what to turn on. The `nab`
+command never asks a browser.
 
 ## Supported versions
 

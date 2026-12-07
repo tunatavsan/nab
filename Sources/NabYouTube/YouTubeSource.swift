@@ -3,18 +3,22 @@ import NabCore
 
 /// Reads YouTube videos through the InnerTube player endpoint with the Android client, which returns
 /// caption tracks that do not need a proof-of-origin token. Two requests per video, no API key and no
-/// watch-page download (verified 2026-10-11: player ≈ 0.4 s, captions ≈ 0.2 s).
+/// watch-page download (verified 2026-10-11: player ≈ 0.4 s, captions ≈ 0.2 s). A video YouTube refuses to that
+/// request because it wants a signed-in viewer is read from the browser tab showing it instead (`YouTubePage`).
 public struct YouTubeSource: SourceProvider {
     public let kind = SourceKind.youtube
     public let name = "YouTube"
     private let session: URLSession
+    /// The browser tab that may be showing the video, for the videos YouTube gives only to a viewer it knows.
+    private let tab: BrowserTabReader?
     /// The Android client version YouTube currently accepts. When YouTube retires it, only this
     /// value (and the user agent) changes.
     static let clientVersion = "20.10.38"
     static let userAgent = "com.google.android.youtube/\(clientVersion) (Linux; U; Android 14) gzip"
 
-    public init(session: URLSession = .nab) {
+    public init(session: URLSession = .nab, tab: BrowserTabReader? = nil) {
         self.session = session
+        self.tab = tab
     }
 
     public func covers(forID id: String) -> [URL] {
@@ -36,12 +40,31 @@ public struct YouTubeSource: SourceProvider {
         let player = try await player(id)
 
         if let status = player.playabilityStatus, status.status != "OK" {
+            if let tab, Self.viewerMayPlay(status.status) {
+                return try await YouTubePage(tab: tab).capture(id: id, refused: status)
+            }
             throw NabError(status.reason ?? "YouTube will not play this video (\(status.status)).")
         }
         guard let details = player.videoDetails else { throw NabError("YouTube returned no details for this video.") }
 
+        var capture = Self.capture(id: id, details: details)
+        if let track = Self.preferredTrack(in: player) {
+            capture.transcript = try await transcript(track)
+        }
+        return capture
+    }
+
+    /// Whether a refusal is one an account can lift: sign-in, age and membership walls, not a video that is gone.
+    /// Measured 2026-11-17 without an account: members-only is UNPLAYABLE, age-restricted LOGIN_REQUIRED, and a
+    /// video that does not exist ERROR.
+    static func viewerMayPlay(_ status: String) -> Bool {
+        ["LOGIN_REQUIRED", "UNPLAYABLE", "AGE_VERIFICATION_REQUIRED", "CONTENT_CHECK_REQUIRED"].contains(status)
+    }
+
+    /// Everything a capture holds except the transcript, from the player's details.
+    static func capture(id: String, details: Player.Details) -> Capture {
         let description = details.shortDescription ?? ""
-        var capture = Capture(
+        return Capture(
             source: .youtube,
             sourceID: id,
             url: URL(string: "https://www.youtube.com/watch?v=\(id)")!,
@@ -57,11 +80,15 @@ public struct YouTubeSource: SourceProvider {
             },
             chapters: YouTubeChapters.parse(description)
         )
+    }
 
-        if let track = Self.preferredTrack(in: player) {
-            capture.transcript = try await transcript(track)
-        }
-        return capture
+    static func transcript(_ track: Player.Track, segments: [Segment]) -> Transcript {
+        Transcript(
+            languageCode: track.languageCode,
+            languageName: track.name?.text.replacingOccurrences(of: " (auto-generated)", with: ""),
+            isGenerated: track.kind == "asr",
+            segments: segments
+        )
     }
 
     /// The track in the video's original audio language: a human track beats the auto-generated one, then
@@ -137,12 +164,7 @@ public struct YouTubeSource: SourceProvider {
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await hedged(request)
         try Self.check(response, "captions")
-        return Transcript(
-            languageCode: track.languageCode,
-            languageName: track.name?.text.replacingOccurrences(of: " (auto-generated)", with: ""),
-            isGenerated: track.kind == "asr",
-            segments: try TimedText.segments(from: data)
-        )
+        return Self.transcript(track, segments: try TimedText.segments(from: data))
     }
 
     private func hedged(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -241,6 +263,7 @@ struct Player: Decodable {
             }
             let thumbnails: [Thumb]
         }
+        let videoId: String?
         let title: String
         let lengthSeconds: String?
         let channelId: String?

@@ -22,11 +22,7 @@ public enum BrowserSeekScript {
     }
 
     public static func source(bundleID: String, family: BrowserFamily, videoID: String, action: Action) -> String? {
-        guard YouTubeID.isValid(videoID), !bundleID.isEmpty,
-            bundleID.utf8.allSatisfy({
-                ($0 | 0x20 >= 0x61 && $0 | 0x20 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2E || $0 == 0x2D
-            })
-        else { return nil }
+        guard YouTubeID.isValid(videoID), BrowserScriptText.isBundleID(bundleID) else { return nil }
         let address = "https://www.youtube.com/watch?v=\(videoID)"
         let act: String
         switch action {
@@ -49,7 +45,8 @@ public enum BrowserSeekScript {
             repeat with t in tabs of w
             set i to i + 1
             set u to URL of t
-            if (u contains "youtu.be/\(videoID)") or ((u contains "youtube.com/watch") and (u contains "v=\(videoID)")) then
+            \(BrowserScriptText.setShown(videoID))
+            if shown then
             \(act)\(front)
             activate
             return "\(Outcome.done.rawValue)"
