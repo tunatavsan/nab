@@ -1,11 +1,14 @@
 import AppKit
 import NabCore
+import ServiceManagement
 import SwiftUI
 
 /// General: how the menu bar icon looks and where videos play.
 struct SettingsGeneralSection: View {
     @AppStorage("menubar.iconStyle") private var iconStyle = MenuBarIconStyle.color.rawValue
     @AppStorage("player.target") private var playerTarget = PlayerTarget.nab
+    @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginError: String?
 
     var body: some View {
         SettingsSection(title: "General") {
@@ -20,7 +23,21 @@ struct SettingsGeneralSection: View {
                 SettingsRow(title: "Play videos in", detail: PlayerTarget.detail(playerTarget)) {
                     PlayerTargetPicker(selection: $playerTarget)
                 }
+                SettingsToggleRow(
+                    title: "Open at login", detail: loginError, detailIsError: loginError != nil, isOn: $openAtLogin)
             }
+        }
+        .onChange(of: openAtLogin) { _, on in setOpenAtLogin(on) }
+    }
+
+    private func setOpenAtLogin(_ on: Bool) {
+        guard on != (SMAppService.mainApp.status == .enabled) else { return }
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            loginError = nil
+        } catch {
+            loginError = error.localizedDescription
+            openAtLogin = SMAppService.mainApp.status == .enabled
         }
     }
 }

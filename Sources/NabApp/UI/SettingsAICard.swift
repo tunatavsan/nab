@@ -3,18 +3,24 @@ import NabAI
 import NabCore
 import SwiftUI
 
-/// The AI section: provider, then model, key, language, a test and the advanced settings.
+/// The AI section: the providers, then the card of the one being looked at: its connection (key, address or CLI
+/// guide), the model, effort, language, a test and the advanced settings. Looking at a provider changes nothing; a
+/// "Use" button inside the card makes it the active one (S-19).
 struct SettingsAICard: View {
     @Bindable var assistant: Assistant
     @State private var key = ""
-    /// The provider the key field belongs to. It trails `kind` until the typed key is saved.
+    /// The provider the key field belongs to. It trails `shown` until the typed key is saved.
     @State private var keyKind = ProviderKind.claudeCLI
     @State private var keyError: String?
     @FocusState private var keyFocused: Bool
     @State private var test = TestState.idle
-    @State private var statuses: [ProviderKind: ProviderStatus] = [:]
+    @State private var cliStates: [ProviderKind: CLIState] = [:]
+    @State private var servers: [ProviderKind: ProviderStatus] = [:]
     @State private var showMore = false
     @State private var showAdvanced = false
+    /// The provider whose card shows; nil follows the active one.
+    @State private var viewing: ProviderKind?
+    @State private var commandUndo: UndoOffer<String>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum TestState: Equatable {
@@ -23,7 +29,11 @@ struct SettingsAICard: View {
         case failed(String)
     }
 
+    /// The active provider.
     private var kind: ProviderKind { assistant.settings.kind }
+    /// The provider whose card shows.
+    private var shown: ProviderKind { viewing ?? kind }
+    private var store: ModelStore { assistant.modelStore }
 
     /// The pop-ups and fields on the right of a row share this width.
     private static let fieldWidth: CGFloat = 260
@@ -31,46 +41,72 @@ struct SettingsAICard: View {
     var body: some View {
         SettingsSection(title: "AI", footnote: "Used for summaries, session chats and the floating window.") {
             providerGroup
-            if kind.isCLI { CLIGuide(kind: kind).padding(.horizontal, Space.l) }
             SettingsGroup {
-                if kind.usesKey { keyRow }
-                if kind == .custom { serverRow }
+                useRow
+                if shown.isCLI {
+                    CLIGuide(kind: shown, command: command(of: shown)) { cliStates[shown] = $0 }
+                        .settingsRowFrame()
+                }
+                if shown.usesKey { keyRow }
+                if shown == .custom || shown.isLocalServer { serverRow }
                 modelRow
-                if !kind.effortLevels.isEmpty { effortRow }
+                effortRow
                 languageRow
                 testRow
-                advancedHeader
-                if showAdvanced { advanced }
+                if hasAdvanced { advancedHeader }
+                if hasAdvanced, showAdvanced { advanced }
             }
         }
         .onAppear {
-            keyKind = kind
-            key = assistant.key(for: kind)
+            keyKind = shown
+            key = assistant.key(for: shown)
         }
-        .onChange(of: kind) { _, new in
+        .onChange(of: kind) { _, _ in viewing = nil }
+        .onChange(of: shown) { _, new in
             guard new != keyKind else { return }
             // The field still holds the previous provider's key. If it cannot be saved, stay on that provider
             // with the error showing, rather than dropping what the user typed.
             guard saveKey() else {
-                assistant.settings.kind = keyKind
+                viewing = keyKind
                 return
             }
             keyKind = new
             key = assistant.key(for: new)
             keyError = nil
             test = .idle
+            commandUndo = nil
         }
         .onChange(of: assistant.settings.model) { _, _ in test = .idle }
+        .onChange(of: assistant.settings.effort) { _, _ in test = .idle }
         .onChange(of: keyFocused) { _, focused in
             if !focused { saveKey() }
         }
+        .onChange(of: stateLine, initial: true) { _, line in UIProbe.state("settings ai", line) }
+        .onChange(of: statusLine, initial: true) { _, line in UIProbe.state("settings status", line) }
         .onDisappear { saveKey() }
+        .undoExpires($commandUndo)
         .task(id: probeID) { await probe() }
+    }
+
+    // MARK: Debug state log
+
+    private var stateLine: String {
+        var rows = ["use"]
+        if shown.isCLI { rows.append("cli") }
+        if shown.usesKey { rows.append("key") }
+        if shown == .custom || shown.isLocalServer { rows.append("server") }
+        rows += ["model", shown.effortLevels.isEmpty ? "no-effort" : "effort", "language", "test"]
+        return " shown=\(shown.rawValue) active=\(kind.rawValue) rows=[\(rows.joined(separator: ","))]"
+            + " modelEnabled=\(connectionReady)"
+    }
+
+    private var statusLine: String {
+        " [" + ProviderKind.allCases.map { "\($0.rawValue)=\(status(of: $0).label)" }.joined(separator: ", ") + "]"
     }
 
     // MARK: Providers
 
-    private var moreExpanded: Bool { showMore || ProviderKind.more.contains(kind) }
+    private var moreExpanded: Bool { showMore || ProviderKind.more.contains(shown) }
 
     private var providerGroup: some View {
         SettingsGroup {
@@ -85,10 +121,11 @@ struct SettingsAICard: View {
     }
 
     private func row(_ provider: ProviderKind) -> some View {
-        let on = provider == kind
+        let on = provider == shown
         let status = status(of: provider)
         return Button {
-            assistant.settings.kind = provider
+            // Looking only: nothing is saved and no model is written until "Use" (S-19).
+            viewing = provider
         } label: {
             HStack(spacing: Space.m) {
                 RadioMark(on: on)
@@ -134,13 +171,55 @@ struct SettingsAICard: View {
 
     private func status(of provider: ProviderKind) -> ProviderStatus {
         switch provider {
-        case .anthropic, .openAI, .openRouter: .key(saved: !assistant.key(for: provider).isEmpty)
-        case .custom: .address(assistant.settings.baseURLs[.custom] ?? "")
-        default: statuses[provider] ?? .checking
+        case .anthropic, .openAI, .openRouter:
+            return .fetched(
+                saved: !assistant.key(for: provider).isEmpty, fetch: store.state(provider),
+                count: store.models(provider).count)
+        case .custom:
+            let url = assistant.settings.baseURLs[.custom] ?? ""
+            guard !url.isEmpty else { return .address("") }
+            let fetched = ProviderStatus.fetched(
+                saved: true, fetch: store.state(.custom), count: store.models(.custom).count)
+            return fetched == .keySaved || fetched == .checking ? .address(url) : fetched
+        case .claudeCLI, .codexCLI:
+            return cliStates[provider].map(ProviderStatus.cli) ?? .checking
+        case .ollama, .lmStudio:
+            return servers[provider] ?? .checking
+        }
+    }
+
+    /// What `provider` runs; its program is what the guide and the row look for (S-15).
+    private func command(of provider: ProviderKind) -> String {
+        assistant.settings.commands[provider] ?? provider.defaultCommand
+    }
+
+    // MARK: Use
+
+    private var useRow: some View {
+        let active = shown == kind
+        return SettingsRow(
+            title: shown.shortTitle,
+            detail: active ? "Answers come from this one." : "Not in use. Looking at it changes nothing."
+        ) {
+            if active {
+                HStack(spacing: Space.xs) {
+                    Image(systemName: "checkmark").font(Typeface.iconSmall)
+                    Text("In use").font(Typeface.label)
+                }
+                .foregroundStyle(Palette.accentInk)
+                .accessibilityElement(children: .combine)
+            } else {
+                NabButton("Use \(shown.shortTitle)", kind: .primary) {
+                    assistant.settings.kind = shown
+                    UIProbe.log("settings use kind=\(shown.rawValue)")
+                }
+            }
         }
     }
 
     // MARK: Key and server
+
+    private var hasStoredKey: Bool { !assistant.key(for: shown).isEmpty }
 
     private var keyRow: some View {
         SettingsRow(title: "API key") {
@@ -150,15 +229,18 @@ struct SettingsAICard: View {
                 SettingsDetail(text: "Stored in your keychain")
             }
         } control: {
-            SecureField(
-                "API key", text: $key, prompt: Text(kind == .custom ? "Optional" : "Paste your key")
-            )
-            .labelsHidden()
-            .font(Typeface.body)
-            .settingsField(focus: $keyFocused)
-            .onSubmit { saveKey() }
-            .frame(width: Self.fieldWidth)
-            .accessibilityLabel("\(kind.shortTitle) API key")
+            HStack(spacing: Space.s) {
+                SecureField(
+                    "API key", text: $key, prompt: Text(shown == .custom ? "Optional" : "Paste your key")
+                )
+                .labelsHidden()
+                .font(Typeface.body)
+                .settingsField(focus: $keyFocused)
+                .onSubmit { saveKey() }
+                .frame(width: Self.fieldWidth)
+                .accessibilityLabel("\(shown.shortTitle) API key")
+                if hasStoredKey { NabButton("Remove key", kind: .ghost, action: removeKey) }
+            }
         }
     }
 
@@ -169,55 +251,81 @@ struct SettingsAICard: View {
     }
 
     private var serverField: some View {
-        TextField("Server address", text: $assistant.settings.baseURL, prompt: Text(kind.defaultBaseURL))
-            .labelsHidden()
-            .font(Typeface.code)
-            .settingsField()
-            .frame(width: Self.fieldWidth)
-            .accessibilityLabel("Server address")
+        TextField(
+            "Server address",
+            text: Binding(
+                get: { assistant.settings.baseURLs[shown] ?? shown.defaultBaseURL },
+                set: { assistant.settings.baseURLs[shown] = $0 }),
+            prompt: Text(shown.defaultBaseURL)
+        )
+        .labelsHidden()
+        .font(Typeface.code)
+        .settingsField()
+        .frame(width: Self.fieldWidth)
+        .accessibilityLabel("Server address")
     }
 
     // MARK: Model
 
     /// The model is chosen once the connection is ready (S-18): a provider that needs a key or an address waits for it.
     private var connectionReady: Bool {
-        ModelCatalog.isSetUp(kind, settings: assistant.settings, hasKey: !assistant.key(for: kind).isEmpty)
+        ModelCatalog.isSetUp(shown, settings: assistant.settings, hasKey: hasStoredKey)
     }
+
+    private var modelBinding: Binding<String> {
+        Binding(
+            get: { assistant.settings.models[shown] ?? shown.defaultModel },
+            set: { assistant.settings.models[shown] = $0 })
+    }
+
+    private var ignoresModel: Bool { shown.isCLI && !command(of: shown).contains("NAB_MODEL") }
 
     private var modelRow: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             SettingsRowText(title: "Model") {
                 SettingsDetail(
-                    text: assistant.settings.commandIgnoresModel
+                    text: ignoresModel
                         ? "Your custom command ignores the model."
                         : connectionReady ? "" : "Set up the connection above to choose a model.")
             }
             ModelPicker(
-                assistant: assistant, kind: kind, model: $assistant.settings.model, surface: .settings, style: .grid,
+                assistant: assistant, kind: shown, model: modelBinding, surface: .settings, style: .grid,
                 enabled: connectionReady)
         }
         .settingsRowFrame()
     }
 
-    private var effortRow: some View {
-        SettingsRow(
-            title: "Effort",
-            detail: assistant.settings.commandIgnoresEffort ? "Your custom command ignores effort." : nil
-        ) {
-            Menu {
-                Picker("Effort", selection: $assistant.settings.effort) {
-                    Text("Default").tag("")
-                    ForEach(kind.effortLevels, id: \.self) { Text(EffortMenu.name($0)).tag($0) }
+    private var effortBinding: Binding<String> {
+        Binding(
+            get: { assistant.settings.efforts[shown] ?? "" },
+            set: { assistant.settings.efforts[shown] = $0.isEmpty ? nil : $0 })
+    }
+
+    @ViewBuilder private var effortRow: some View {
+        if shown.effortLevels.isEmpty {
+            // The API providers take no effort setting yet (S-20); say so instead of leaving the row out.
+            SettingsDetail(text: "This provider has no effort setting.").settingsRowFrame()
+        } else {
+            SettingsRow(
+                title: "Effort",
+                detail: shown.isCLI && !command(of: shown).contains("NAB_EFFORT")
+                    ? "Your custom command ignores effort." : nil
+            ) {
+                Menu {
+                    Picker("Effort", selection: effortBinding) {
+                        Text("Default").tag("")
+                        ForEach(shown.effortLevels, id: \.self) { Text(EffortMenu.name($0)).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    Text(effortBinding.wrappedValue.isEmpty ? "Default" : EffortMenu.name(effortBinding.wrappedValue))
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
-                Text(assistant.settings.effort.isEmpty ? "Default" : EffortMenu.name(assistant.settings.effort))
+                .controlSize(.regular)
+                .fixedSize()
+                .help("How much the model thinks before it answers")
+                .accessibilityLabel("Effort")
             }
-            .controlSize(.regular)
-            .fixedSize()
-            .help("How much the model thinks before it answers")
-            .accessibilityLabel("Effort")
         }
     }
 
@@ -298,31 +406,48 @@ struct SettingsAICard: View {
         .accessibilityLabel(showAdvanced ? "Hide advanced settings" : "Show advanced settings")
     }
 
+    /// A CLI has its command, the key providers their address; a local server has neither to show.
+    private var hasAdvanced: Bool { !shown.isLocalServer }
+
     @ViewBuilder private var advanced: some View {
-        if kind.isCLI {
+        if shown.isCLI {
+            let value = command(of: shown)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Command").font(Typeface.body).foregroundStyle(Palette.ink)
                     Spacer()
-                    if assistant.settings.command != kind.defaultCommand {
-                        NabButton("Reset", kind: .ghost) { assistant.settings.command = kind.defaultCommand }
+                    if let commandUndo {
+                        NabButton("Undo", kind: .ghost) {
+                            assistant.settings.commands[shown] = commandUndo.previous
+                            self.commandUndo = nil
+                        }
+                    } else if value != shown.defaultCommand {
+                        NabButton("Reset", kind: .ghost) {
+                            commandUndo = UndoOffer(previous: value)
+                            assistant.settings.commands[shown] = shown.defaultCommand
+                        }
                     }
                 }
-                TextField("Command", text: $assistant.settings.command, axis: .vertical)
-                    .labelsHidden()
-                    .font(Typeface.code)
-                    .lineLimit(2...6)
-                    .settingsField()
-                    .accessibilityLabel("Command")
+                TextField(
+                    "Command",
+                    text: Binding(
+                        get: { command(of: shown) }, set: { assistant.settings.commands[shown] = $0 }),
+                    axis: .vertical
+                )
+                .labelsHidden()
+                .font(Typeface.code)
+                .lineLimit(2...6)
+                .settingsField()
+                .accessibilityLabel("Command")
                 Text(
-                    kind == .claudeCLI
+                    shown == .claudeCLI
                         ? "Runs in your login shell from an empty folder. The prompt arrives on stdin; $NAB_SYSTEM, $NAB_MODEL and $NAB_EFFORT carry the system prompt, model and effort."
                         : "Runs in your login shell. The system prompt and question arrive together on stdin; $NAB_MODEL and $NAB_EFFORT carry the model and effort."
                 )
                 .font(Typeface.meta).foregroundStyle(Palette.inkTertiary)
             }
             .settingsRowFrame()
-        } else if kind != .custom {
+        } else if shown != .custom {
             serverRow
         } else {
             SettingsDetail(text: "Any server that speaks the OpenAI chat completions API.").settingsRowFrame()
@@ -332,18 +457,37 @@ struct SettingsAICard: View {
     // MARK: Behavior
 
     /// Writes the typed key to the keychain; called on submit, blur, provider change, Test and disappear
-    /// rather than per keystroke. Returns false when the keychain refused it.
+    /// rather than per keystroke. Returns false when the keychain refused it. An emptied field does not delete the
+    /// key: it shows the stored one again, and "Remove key" is the way to delete (S-19).
     @discardableResult
     private func saveKey() -> Bool {
-        guard keyKind.usesKey, key != assistant.key(for: keyKind) else { return true }
+        guard keyKind.usesKey else { return true }
+        let stored = assistant.key(for: keyKind)
+        guard key != stored else { return true }
+        if key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            key = stored
+            return true
+        }
         do {
             try assistant.setKey(key, for: keyKind)
             keyError = nil
+            test = .idle
             return true
         } catch {
             keyError = error.localizedDescription
             NSLog("Nab: \(keyKind.title) key not saved: \(error.localizedDescription)")
             return false
+        }
+    }
+
+    private func removeKey() {
+        do {
+            try assistant.setKey("", for: keyKind)
+            key = ""
+            keyError = nil
+            test = .idle
+        } catch {
+            keyError = error.localizedDescription
         }
     }
 
@@ -360,17 +504,31 @@ struct SettingsAICard: View {
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
         let settings = assistant.settings
-        await withTaskGroup(of: (ProviderKind, ProviderStatus).self) { group in
+        await withTaskGroup(of: (ProviderKind, CLIState?, Bool).self) { group in
             for provider in [ProviderKind.claudeCLI, .codexCLI] {
                 let command = settings.commands[provider] ?? provider.defaultCommand
-                group.addTask { (provider, .cli(found: await ProviderProbe.cliFound(command: command))) }
+                group.addTask { (provider, await CLIStatus.check(provider, command: command), false) }
             }
             for provider in [ProviderKind.ollama, .lmStudio] {
                 let url = settings.baseURLs[provider] ?? provider.defaultBaseURL
-                group.addTask { (provider, .server(running: await ProviderProbe.serverRunning(baseURL: url))) }
+                group.addTask { (provider, nil, await ProviderProbe.serverRunning(baseURL: url)) }
             }
-            for await (provider, status) in group { statuses[provider] = status }
+            for await (provider, cli, running) in group {
+                if let cli {
+                    cliStates[provider] = cli
+                } else {
+                    servers[provider] = .server(running: running)
+                }
+            }
         }
+    }
+
+    /// The client for the provider whose card shows, so Test tries what is on screen.
+    private var shownClient: AIClient {
+        var settings = assistant.settings
+        settings.kind = shown
+        let key = shown.usesKey ? assistant.key(for: shown) : nil
+        return AIClient(settings: settings, apiKey: key, models: store.source(for: settings, apiKey: key))
     }
 
     private func runTest() {
@@ -379,7 +537,7 @@ struct SettingsAICard: View {
             test = .failed(keyError ?? "The key could not be saved.")
             return
         }
-        let client = assistant.client
+        let client = shownClient
         if let problem = client.problem {
             test = .failed(problem)
             return

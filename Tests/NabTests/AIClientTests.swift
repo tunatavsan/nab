@@ -261,6 +261,26 @@ struct AIClientTests {
                 == [.model("claude-opus-9-0"), .text("ok")])
     }
 
+    @Test func aMissingProgramIsReportedAsNotInstalled() async throws {
+        var cli = AISettings()
+        cli.kind = .claudeCLI
+        cli.command = "nab-no-such-tool-xyz -p"
+        do {
+            _ = try await events(AIClient(settings: cli, apiKey: nil).reply(context: "c", turns: [turns[0]]))
+            Issue.record("a missing program must fail")
+        } catch {
+            #expect(error.localizedDescription == "nab-no-such-tool-xyz is not installed.")
+        }
+        // Any other failure keeps the command's own words.
+        cli.command = "echo broken >&2; exit 3"
+        do {
+            _ = try await events(AIClient(settings: cli, apiKey: nil).reply(context: "c", turns: [turns[0]]))
+            Issue.record("a failing command must fail")
+        } catch {
+            #expect(error.localizedDescription.hasPrefix("The command failed (exit 3)"))
+        }
+    }
+
     @Test func openAICompatibleServersStreamUntilDone() async throws {
         let server = StubServer(
             body: """

@@ -7,6 +7,8 @@ struct FirstRunView: View {
     let model: LibraryModel
     @State private var link = ""
     @FocusState private var focused: Bool
+    /// The provider's CLI check; nil until it came back.
+    @State private var cli: CLIState?
 
     private var center: CaptureCenter { model.center }
     private var settings: AISettings { model.assistant.settings }
@@ -57,9 +59,9 @@ struct FirstRunView: View {
         }
         .padding(.leading, 18).padding(.trailing, 6)
         .frame(height: 52)
-        .background(Palette.control, in: .rect(cornerRadius: 16, style: .continuous))
+        .background(Palette.control, in: .rect(cornerRadius: Radius.welcome, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.welcome, style: .continuous)
                 .strokeBorder(focused ? Palette.accent : Palette.controlBorder, lineWidth: focused ? 1.5 : 1)
         )
     }
@@ -103,42 +105,58 @@ struct FirstRunView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 100, alignment: .topLeading)
         .padding(Space.l)
-        .background(Palette.raised.opacity(0.7), in: .rect(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.line))
+        .background(Palette.raised.opacity(0.7), in: .rect(cornerRadius: Radius.welcome, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.welcome, style: .continuous).strokeBorder(Palette.line))
         .accessibilityElement(children: .combine)
     }
 
     private var aiStatus: some View {
-        let problem = model.assistant.client.problem
-        let provider =
-            settings.kind.title.split(separator: "(").first.map { $0.trimmingCharacters(in: .whitespaces) }
-            ?? settings.kind.title
+        let line = startLine
         return HStack(spacing: 10) {
-            Image(systemName: "sparkle").font(.system(size: 12, weight: .bold))
-                .foregroundStyle(problem == nil ? Palette.accentInk : Palette.inkTertiary)
+            Image(systemName: "sparkle").font(Typeface.iconBadge)
+                .foregroundStyle(line.isReady ? Palette.accentInk : Palette.inkTertiary)
                 .accessibilityHidden(true)
             Group {
-                if let problem {
-                    Text("AI not set up · \(problem)")
-                } else {
+                if case .ready(let provider, let name) = line {
                     HStack(spacing: 0) {
                         Text("AI ready · ").foregroundStyle(Palette.inkSecondary)
                         Text(provider).foregroundStyle(Palette.ink)
-                        if !settings.model.isEmpty {
-                            Text(" · \(ModelNames.display(settings.model))").foregroundStyle(Palette.inkSecondary)
+                        if !name.isEmpty {
+                            Text(" · \(ModelNames.display(name))").foregroundStyle(Palette.inkSecondary)
                         }
                     }
+                } else {
+                    Text(line.text).foregroundStyle(Palette.inkSecondary)
                 }
             }
             .font(Typeface.button.weight(.regular))
             .lineLimit(1)
+            .onChange(of: line, initial: true) { _, now in UIProbe.state("firstrun ai", "=\(now.text)") }
             Spacer(minLength: 0)
-            NabButton("Change", kind: .ghost) { model.go(.settings) }
+            NabButton(line == .choose ? "Choose" : "Change", kind: .ghost) { model.go(.settings) }
                 .help("Choose the AI model in Settings")
         }
         .padding(.leading, Space.l).padding(.trailing, 6)
         .frame(height: 48)
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.line))
+        .task(id: cliID) { await checkCLI() }
+    }
+
+    /// What the line says: saved choice and the CLI's own checks decide it, not the default settings (S-16).
+    private var startLine: AIStartLine {
+        AIStartLine.make(
+            saved: AISettings.isSaved, settings: settings,
+            problem: model.assistant.client.problem, cli: cli)
+    }
+
+    private var cliID: String { "\(settings.kind.rawValue)|\(settings.commands[settings.kind] ?? "")" }
+
+    private func checkCLI() async {
+        cli = nil
+        guard settings.kind.isCLI else { return }
+        let result = await CLIStatus.check(settings.kind, command: settings.commands[settings.kind])
+        guard !Task.isCancelled else { return }
+        cli = result
     }
 }
 
@@ -146,12 +164,12 @@ struct FirstRunView: View {
 struct AppMark: View {
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(
-                Color(red: 0x16 / 255, green: 0x21 / 255, blue: 0x3B / 255))
-            RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.lineStrong)
+            RoundedRectangle(cornerRadius: Radius.mark, style: .continuous).fill(
+                Palette.markGround)
+            RoundedRectangle(cornerRadius: Radius.mark, style: .continuous).strokeBorder(Palette.lineStrong)
             ZStack {
                 QuoteMark(part: .left).fill(Palette.accent)
-                QuoteMark(part: .right).fill(Color(white: 0.95))
+                QuoteMark(part: .right).fill(Palette.markQuote)
             }
             .frame(width: 54, height: 54)
         }

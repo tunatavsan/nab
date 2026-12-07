@@ -76,20 +76,33 @@ public enum CLIStatus {
 
     /// Looks the CLI up in the login shell (with the install folders on PATH), reads its version and asks it
     /// whether anyone is signed in. Each command gets `timeout`.
-    public static func check(_ kind: ProviderKind, timeout: Duration = .seconds(8)) async -> CLIState {
-        guard let name = program(for: kind) else { return .notInstalled }
+    /// The program is the one the provider's command starts (a custom path or wrapper counts), else the CLI's own name.
+    public static func check(
+        _ kind: ProviderKind, command: String? = nil, timeout: Duration = .seconds(8)
+    ) async -> CLIState {
+        guard program(for: kind) != nil else { return .notInstalled }
+        let own = command.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
+        let name: String
+        if let own {
+            guard let started = ProviderProbe.executable(in: own) else { return .notInstalled }
+            name = started
+        } else if let program = program(for: kind) {
+            name = program
+        } else {
+            return .notInstalled
+        }
         guard await run("command -v \(name) >/dev/null 2>&1", timeout: timeout)?.exit == 0 else {
             return .notInstalled
         }
         let found = await run("\(name) --version", timeout: timeout).flatMap { Self.version(from: $0.output) }
         if kind == .claudeCLI {
-            guard let result = await run("claude auth status", timeout: timeout) else {
+            guard let result = await run("\(name) auth status", timeout: timeout) else {
                 return .ready(version: found, method: nil)
             }
             let auth = claudeAuth(exit: result.exit, output: result.output)
             return auth.signedIn ? .ready(version: found, method: auth.method) : .signedOut
         }
-        guard let result = await run("codex login status", timeout: timeout) else {
+        guard let result = await run("\(name) login status", timeout: timeout) else {
             return .ready(version: found, method: nil)
         }
         return codexAuth(exit: result.exit) ? .ready(version: found, method: nil) : .signedOut

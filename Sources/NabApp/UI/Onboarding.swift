@@ -25,6 +25,16 @@ struct OnboardingView: View {
         .padding(.vertical, Space.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .libraryCell()
+        .task { openAtDebugStep() }
+    }
+
+    /// Debug builds only: `NAB_WELCOME_STEP=<n>` opens the welcome on that step, for runs that cannot click Next.
+    private func openAtDebugStep() {
+        #if DEBUG
+            if let raw = ProcessInfo.processInfo.environment["NAB_WELCOME_STEP"], let wanted = Int(raw), step == 0 {
+                model.welcomeStep = min(max(wanted, 0), Self.stepCount - 1)
+            }
+        #endif
     }
 
     @ViewBuilder private var content: some View {
@@ -85,8 +95,7 @@ struct OnboardingView: View {
             withAnimation(Motion.resolved(Motion.snap, reduceMotion: reduceMotion)) { playerTarget = value }
         } label: {
             HStack(spacing: Space.m) {
-                Image(systemName: on ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(on ? Palette.accentInk : Palette.inkTertiary)
+                RadioMark(on: on)
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(title).font(Typeface.cardTitle).foregroundStyle(Palette.ink)
                     Text(text).font(Typeface.meta).lineSpacing(3).foregroundStyle(Palette.inkTertiary)
@@ -186,8 +195,9 @@ private struct OnboardingSetupStep: View {
                 .frame(width: Space.drawerWidth)
                 NabButton("Change…") { model.go(.settings) }
             case .ai:
-                ProviderChooser { model.welcomeStep = 3 }
-                    .frame(width: Space.readingWidth)
+                // The step's own heading is the title; the chooser takes the column's width.
+                ProviderChooser(showsTitle: false) { model.welcomeStep = 3 }
+                    .frame(maxWidth: .infinity)
             }
         }
     }

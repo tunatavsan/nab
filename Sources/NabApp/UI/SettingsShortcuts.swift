@@ -1,10 +1,18 @@
 import AppKit
+import NabAI
 import NabCore
 import SwiftUI
 
 /// The Shortcuts group of the settings page: one row per action with its key caps and a recorder.
 struct SettingsShortcutsSection: View {
     private let store = ShortcutStore.shared
+    @State private var undo: UndoOffer<[Saved]>?
+
+    /// One shortcut as it was before "Restore Defaults".
+    private struct Saved: Equatable {
+        let action: ShortcutAction
+        let combo: KeyCombo?
+    }
 
     var body: some View {
         SettingsSection(
@@ -14,11 +22,31 @@ struct SettingsShortcutsSection: View {
             SettingsGroup {
                 ForEach(ShortcutAction.allCases, id: \.self) { ShortcutRow(action: $0) }
                 SettingsRow(title: "Default keys", detail: "Put every shortcut back to the one it came with.") {
-                    NabButton("Restore Defaults") { store.restoreDefaults() }
-                        .disabled(store.map.isDefault && store.refused == nil)
+                    HStack(spacing: Space.s) {
+                        if undo != nil { NabButton("Undo", kind: .ghost, action: undoRestore) }
+                        NabButton("Restore Defaults", action: restore)
+                            .disabled(store.map.isDefault && store.refused == nil)
+                    }
                 }
             }
         }
+        .undoExpires($undo)
+    }
+
+    /// Keeps the shortcuts as they were, so one click can put them back (S-19).
+    private func restore() {
+        if !store.map.isDefault {
+            undo = UndoOffer(previous: ShortcutAction.allCases.map { Saved(action: $0, combo: store.combo(for: $0)) })
+        }
+        store.restoreDefaults()
+    }
+
+    private func undoRestore() {
+        guard let offer = undo else { return }
+        // A pair that swapped keys is refused while the other still holds the key: the second pass settles it.
+        var pending = offer.previous
+        for _ in 0..<2 { pending = pending.filter { !store.assign($0.combo, to: $0.action) } }
+        undo = nil
     }
 }
 

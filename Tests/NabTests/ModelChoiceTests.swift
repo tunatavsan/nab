@@ -16,6 +16,29 @@ struct ModelChoiceTests {
         #expect(ProviderStatus.ready.isPositive && !ProviderStatus.notRunning.isPositive)
     }
 
+    @Test func aCLIRowIsWhatItsOwnChecksFound() {
+        #expect(ProviderStatus.cli(.notInstalled).label == "Not found")
+        #expect(ProviderStatus.cli(.signedOut).label == "Sign in" && !ProviderStatus.cli(.signedOut).isPositive)
+        #expect(ProviderStatus.cli(.ready(version: "1.0", method: nil)) == .ready)
+        #expect(ProviderStatus.cli(.checking) == .checking)
+    }
+
+    @Test func aKeyedRowIsWhatTheLastFetchSaid() {
+        let rejected = ModelStore.State.failed(ModelListError(status: 401, message: "bad key"))
+        let down = ModelStore.State.failed(ModelListError(status: nil, message: "offline"))
+        #expect(ProviderStatus.fetched(saved: false, fetch: .loaded, count: 3) == .addKey)
+        #expect(ProviderStatus.fetched(saved: true, fetch: rejected, count: 0).label == "Key rejected")
+        #expect(ProviderStatus.fetched(saved: true, fetch: down, count: 4) == .unreachable)
+        #expect(ProviderStatus.fetched(saved: true, fetch: .loaded, count: 12).label == "12 models")
+        #expect(ProviderStatus.fetched(saved: true, fetch: .loaded, count: 1).label == "1 model")
+        // A saved key is only a key until the provider answered; an earlier list shows while a new one loads.
+        #expect(ProviderStatus.fetched(saved: true, fetch: .idle, count: 0) == .keySaved)
+        #expect(ProviderStatus.fetched(saved: true, fetch: .idle, count: 3) == .models(3))
+        #expect(ProviderStatus.fetched(saved: true, fetch: .loading, count: 0) == .checking)
+        #expect(ProviderStatus.fetched(saved: true, fetch: .loading, count: 5) == .models(5))
+        #expect(!ProviderStatus.keyRejected.isPositive && ProviderStatus.models(2).isPositive)
+    }
+
     @Test func providersAreSplitIntoCommonAndMore() {
         #expect(Set(ProviderKind.common + ProviderKind.more) == Set(ProviderKind.allCases))
         #expect(ProviderKind.common.count == 5)

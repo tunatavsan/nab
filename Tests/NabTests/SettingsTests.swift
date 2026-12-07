@@ -71,4 +71,36 @@ struct SettingsTests {
         #expect(Keychain.service(in: ["NAB_KEYCHAIN_SERVICE": ""]) == "dev.tavsan.nab")
         #expect(Keychain.service(in: ["NAB_KEYCHAIN_SERVICE": "dev.tavsan.nab.shot-A"]) == "dev.tavsan.nab.shot-A")
     }
+
+    @Test func theFirstRunLineSaysWhatIsTrue() {
+        var settings = AISettings()
+        settings.kind = .claudeCLI
+        func line(saved: Bool = true, problem: String? = nil, cli: CLIState?) -> AIStartLine {
+            .make(saved: saved, settings: settings, problem: problem, cli: cli)
+        }
+        #expect(line(saved: false, cli: .ready(version: nil, method: nil)) == .choose)
+        #expect(line(cli: nil) == .checking("Claude Code"))
+        #expect(line(cli: .notInstalled).text == "Claude Code is not installed")
+        #expect(line(cli: .signedOut).text == "Claude Code is not signed in")
+        #expect(!line(cli: .notInstalled).isReady)
+        let ready = line(cli: .ready(version: "2.1", method: nil))
+        #expect(ready == .ready(provider: "Claude Code", model: "") && ready.isReady)
+        #expect(
+            line(problem: "Set the command in Settings.", cli: .ready(version: nil, method: nil)).text.hasPrefix(
+                "AI not set up"))
+        // A provider that is not a CLI needs no CLI check.
+        settings.kind = .anthropic
+        settings.model = "opus"
+        #expect(line(cli: nil).text == "AI ready · Anthropic API · Opus")
+    }
+
+    @Test func anUndoOfferLapsesAfterEightSeconds() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let offer = UndoOffer(previous: "old text", at: start)
+        #expect(UndoOffer<String>.window == 8)
+        #expect(offer.isLive(at: start.addingTimeInterval(7.9)))
+        #expect(!offer.isLive(at: start.addingTimeInterval(8)))
+        #expect(offer.previous == "old text")
+        #expect(offer != UndoOffer(previous: "old text", at: start))
+    }
 }

@@ -44,4 +44,21 @@ struct CLIStatusTests {
         defer { setenv("PATH", saved, 1) }
         #expect(await CLIStatus.check(.codexCLI) == .signedOut)
     }
+
+    @Test func theProgramIsTheOneTheCommandStarts() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "nab-cli-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appending(path: "nab-wrapped-claude")
+        // Installed, and `auth status` says nobody is signed in.
+        try "#!/bin/sh\n[ \"$1\" = auth ] && exit 1\necho '1.2.3 (wrapped)'\nexit 0\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let saved = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        setenv("PATH", folder.path + ":" + saved, 1)
+        defer { setenv("PATH", saved, 1) }
+        #expect(await CLIStatus.check(.claudeCLI, command: "nab-wrapped-claude -p") == .signedOut)
+        #expect(await CLIStatus.check(.claudeCLI, command: "nab-no-such-tool-xyz -p") == .notInstalled)
+        #expect(await CLIStatus.check(.claudeCLI, command: "$(nope)") == .notInstalled)
+    }
 }

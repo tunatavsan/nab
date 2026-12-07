@@ -24,6 +24,11 @@ public enum CLIPath {
     ) -> [String: String] {
         var environment = base
         environment["PATH"] = augmented(base["PATH"])
+        #if DEBUG
+            // Debug builds only: `NAB_CLI_PATH` is the whole PATH, install folders left out, so a run can start
+            // with a CLI missing or faked without touching the real one.
+            if let only = base["NAB_CLI_PATH"], !only.isEmpty { environment["PATH"] = only }
+        #endif
         return environment
     }
 }

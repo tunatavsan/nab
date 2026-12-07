@@ -7,9 +7,12 @@ struct RadioMark: View {
 
     var body: some View {
         Circle()
-            .strokeBorder(on ? Palette.accentInk : Palette.lineStrong, lineWidth: 1.5)
-            .frame(width: 16, height: 16)
-            .overlay { Circle().fill(on ? Palette.accentInk : .clear).frame(width: 6, height: 6) }
+            .strokeBorder(on ? Palette.accentInk : Palette.lineStrong, lineWidth: PickerMetrics.radioStroke)
+            .frame(width: PickerMetrics.radioSize, height: PickerMetrics.radioSize)
+            .overlay {
+                Circle().fill(on ? Palette.accentInk : .clear)
+                    .frame(width: PickerMetrics.radioDot, height: PickerMetrics.radioDot)
+            }
     }
 }
 
@@ -310,7 +313,7 @@ struct ModelPicker<Extras: View>: View {
     }
 
     private var refreshID: String {
-        "\(kind.rawValue)|\(setUp)|\(assistant.settings.baseURLs[kind] ?? "")|\(key.count)"
+        "\(kind.rawValue)|\(setUp)|\(assistant.settings.baseURLs[kind] ?? "")|\(key.count)|\(assistant.settings.kind == kind)"
     }
 
     /// The settings card fetches when it shows and when the connection changes; the menus only when the list is

@@ -237,4 +237,24 @@ enum PickerMetrics {
     static let listMaxHeight: CGFloat = 280
     /// A picker whose provider cannot answer yet is drawn faded and takes no clicks.
     static let unavailableOpacity: Double = 0.5
+    /// The radio mark every selectable row draws.
+    static let radioSize: CGFloat = 16
+    static let radioStroke: CGFloat = 1.5
+    static let radioDot: CGFloat = 6
+}
+
+/// First-run and welcome surfaces (S-22).
+extension Radius {
+    /// The paste field and the step cards of the first-run page.
+    static let welcome: CGFloat = 16
+    /// The app mark's tile.
+    static let mark: CGFloat = 22
+}
+
+extension Palette {
+    /// The app mark's tile and its second quote mark.
+    static let markGround = Color(red: 0x16 / 255, green: 0x21 / 255, blue: 0x3B / 255)
+    static let markQuote = Color(white: 0.95)
+    /// The knob of a switch.
+    static let knob = Color.white
 }

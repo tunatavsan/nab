@@ -5,6 +5,10 @@ import SwiftUI
 /// runs an install or sign-in command; it shows it for copying. No account name or e-mail is read or shown.
 struct CLIGuide: View {
     let kind: ProviderKind
+    /// The command the provider runs; the guide looks for the program it starts, not for a fixed name (S-15).
+    var command: String?
+    /// Looking again starts when this changes (a card tapped a second time).
+    var token = 0
     /// Told every time the state settles, so a parent can enable its own buttons.
     var onState: (CLIState) -> Void = { _ in }
     @State private var state = CLIState.checking
@@ -23,7 +27,7 @@ struct CLIGuide: View {
                     commandLine(command)
                 }
                 if let url = CLIStatus.docsURL(for: kind) {
-                    Link("Installation guide", destination: url).font(Typeface.meta)
+                    Link("Installation guide", destination: url).font(Typeface.meta).tint(Palette.accentInk)
                 }
                 NabButton("Check Again", kind: .ghost, action: recheck)
             case .signedOut:
@@ -43,7 +47,7 @@ struct CLIGuide: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: kind) { await check() }
+        .task(id: "\(kind.rawValue)|\(command ?? "")|\(token)") { await check() }
     }
 
     private func readyText(version: String?, method: String?) -> String {
@@ -67,7 +71,7 @@ struct CLIGuide: View {
 
     private func check() async {
         state = .checking
-        let result = await CLIStatus.check(kind)
+        let result = await CLIStatus.check(kind, command: command)
         guard !Task.isCancelled else { return }
         state = result
         onState(result)

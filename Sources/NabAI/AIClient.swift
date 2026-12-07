@@ -548,6 +548,10 @@ public struct AIClient: Sendable {
         if status != 0 {
             // The last lines of stderr explain the failure and may still be on their way from the reading queue.
             for _ in 0..<10 where !errorTail.isClosed { try? await Task.sleep(for: .milliseconds(50)) }
+            // 127 is the shell saying it found no such program: say that, not the shell's own words.
+            if status == 127, let program = ProviderProbe.executable(in: settings.command) {
+                throw NabError("\(program) is not installed.")
+            }
             let message = errorTail.text.map { ": \($0)" } ?? "."
             throw NabError("The command failed (exit \(status))\(message)")
         }

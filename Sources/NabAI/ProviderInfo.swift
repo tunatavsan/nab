@@ -38,7 +38,8 @@ extension ProviderKind {
 
 /// What the provider list says on the right of each row.
 public enum ProviderStatus: Equatable, Sendable {
-    case checking, ready, notFound, addKey, keySaved, running, notRunning
+    case checking, ready, notFound, signIn, addKey, keySaved, keyRejected, unreachable, running, notRunning
+    case models(Int)
     case address(String)
 
     public var label: String {
@@ -46,20 +47,51 @@ public enum ProviderStatus: Equatable, Sendable {
         case .checking: "Checking…"
         case .ready: "Ready"
         case .notFound: "Not found"
+        case .signIn: "Sign in"
         case .addKey: "Add key"
         case .keySaved: "Key saved"
+        case .keyRejected: "Key rejected"
+        case .unreachable: "Not reachable"
         case .running: "Running"
         case .notRunning: "Not running"
+        case .models(let count): count == 1 ? "1 model" : "\(count) models"
         case .address(let url): url.isEmpty ? "Add address" : url
         }
     }
 
     /// Whether the provider can be used as it stands.
-    public var isPositive: Bool { self == .ready || self == .keySaved || self == .running }
+    public var isPositive: Bool {
+        switch self {
+        case .ready, .keySaved, .running, .models: true
+        default: false
+        }
+    }
 
     public static func cli(found: Bool) -> ProviderStatus { found ? .ready : .notFound }
     public static func key(saved: Bool) -> ProviderStatus { saved ? .keySaved : .addKey }
     public static func server(running: Bool) -> ProviderStatus { running ? .running : .notRunning }
+
+    /// A CLI's row is what `CLIStatus.check` found: not installed, installed but signed out, or ready.
+    public static func cli(_ state: CLIState) -> ProviderStatus {
+        switch state {
+        case .checking: .checking
+        case .notInstalled: .notFound
+        case .signedOut: .signIn
+        case .ready: .ready
+        }
+    }
+
+    /// The row of a provider reached over the network: what its last model fetch said (S-9). A saved key is only a
+    /// key until the provider has answered; a list that came earlier is shown while a new one loads.
+    public static func fetched(saved: Bool, fetch: ModelStore.State, count: Int) -> ProviderStatus {
+        guard saved else { return .addKey }
+        switch fetch {
+        case .failed(let error): return error.keyRejected ? .keyRejected : .unreachable
+        case .loading: return count > 0 ? .models(count) : .checking
+        case .loaded: return .models(count)
+        case .idle: return count > 0 ? .models(count) : .keySaved
+        }
+    }
 }
 
 /// Finds out whether a provider can be reached, the way the app would run it.

@@ -1,3 +1,4 @@
+import NabAI
 import SwiftUI
 
 /// A settings section: a small label above, groups of rows, an optional footnote below.
@@ -122,6 +123,18 @@ struct SettingsToggleRow: View {
 }
 
 extension View {
+    /// Lets an undo offer lapse after `UndoOffer.window` seconds (S-19).
+    func undoExpires<Value>(_ offer: Binding<UndoOffer<Value>?>) -> some View {
+        task(id: offer.wrappedValue?.id) {
+            guard let current = offer.wrappedValue else { return }
+            try? await Task.sleep(for: .seconds(UndoOffer<Value>.window))
+            if !Task.isCancelled, offer.wrappedValue?.id == current.id {
+                offer.wrappedValue = nil
+                UIProbe.log("settings undo expired")
+            }
+        }
+    }
+
     /// The row box: 44 pt tall, 52 with a second line, `Space.l` across.
     func settingsRowFrame(tall: Bool = false) -> some View {
         padding(.horizontal, Space.l)

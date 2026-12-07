@@ -574,7 +574,7 @@ struct SegmentedPicker<Value: Hashable>: View {
                         .padding(.horizontal, 12)
                         .frame(height: 24)
                         .background(
-                            on ? Palette.accent : .clear, in: .rect(cornerRadius: 7, style: .continuous)
+                            on ? Palette.accent : .clear, in: .rect(cornerRadius: Radius.thumbSmall, style: .continuous)
                         )
                         .contentShape(.rect)
                 }
@@ -631,7 +631,7 @@ struct NabToggleStyle: ToggleStyle {
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                     Capsule().fill(configuration.isOn ? Palette.accent : Palette.controlHover)
                     Circle()
-                        .fill(Color.white)
+                        .fill(Palette.knob)
                         .overlay(Circle().strokeBorder(Palette.line))
                         .frame(width: 16, height: 16)
                         .padding(2)
