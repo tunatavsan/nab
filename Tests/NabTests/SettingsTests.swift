@@ -47,6 +47,18 @@ struct SettingsTests {
         #expect(settings.language == "German")
     }
 
+    @Test func aStoredCopyOfTheOldClaudeCommandMovesToSafeModeAndAnEditedOneStays() throws {
+        let old = try #require(
+            AISettings.previousCommands.first { $0.hasPrefix("claude") && $0.contains("NAB_EFFORT") })
+        #expect(!old.contains("--safe-mode"))
+        let edited = old + " --append-system-prompt mine"
+        for (stored, expected) in [(old, ProviderKind.claudeCLI.defaultCommand), (edited, edited)] {
+            let json: [String: Any] = ["kind": "claudeCLI", "language": "English", "commands": ["claudeCLI", stored]]
+            let settings = try JSONDecoder().decode(AISettings.self, from: JSONSerialization.data(withJSONObject: json))
+            #expect(settings.command == expected)
+        }
+    }
+
     @Test func oneUnreadableValueDoesNotResetTheRest() throws {
         let stored: [String: Any] = [
             "kind": "someProviderFromTheFuture", "language": "German", "summaryPrompt": "Three bullets only.",

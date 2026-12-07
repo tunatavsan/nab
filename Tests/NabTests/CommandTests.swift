@@ -41,6 +41,15 @@ struct CommandTests {
         }
     }
 
+    /// The user's hooks, plugins and CLAUDE.md stay out of Nab's answers; the sign-in stays (no `--bare`).
+    @Test(arguments: ["/bin/zsh", "/bin/bash"])
+    func claudeCodeRunsWithoutTheUsersOwnSetup(shell: String) throws {
+        let args = try arguments(.claudeCLI, model: "", shell: shell)
+        #expect(args.contains("--safe-mode"))
+        #expect(args.contains("--strict-mcp-config"))
+        #expect(!args.contains("--bare"))
+    }
+
     /// The whole path of a model switch: the card's id lands in the settings, and the command the client runs
     /// hands it to the CLI as `--model` plus a value.
     @Test func choosingSonnetPutsItInTheSettingsAndTheCommand() async throws {

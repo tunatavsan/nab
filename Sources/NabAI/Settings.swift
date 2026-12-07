@@ -59,10 +59,15 @@ public enum ProviderKind: String, Codable, CaseIterable, Sendable, Identifiable 
     /// stdin; `$NAB_SYSTEM`, `$NAB_MODEL` and `$NAB_EFFORT` carry the system prompt, model and effort. The model flag and its value
     /// are two expansions: zsh does not split `${NAB_MODEL:+--model "$NAB_MODEL"}` into words, so the CLI
     /// received "--model <id>" as one unknown option and failed whenever a model was chosen.
+    ///
+    /// Claude Code runs with `--safe-mode`. Without it the CLI loads the user's own setup: their hooks, plugins,
+    /// CLAUDE.md and skills. A session-start hook's text then turned up inside answers and cost tokens. Safe mode
+    /// turns all of that off and keeps the sign-in. `--bare` would turn it off too, but it never reads the
+    /// subscription login.
     public var defaultCommand: String {
         switch self {
         case .claudeCLI:
-            #"claude -p --system-prompt "$NAB_SYSTEM" ${NAB_MODEL:+--model} ${NAB_MODEL:+"$NAB_MODEL"} ${NAB_EFFORT:+--effort} ${NAB_EFFORT:+"$NAB_EFFORT"} --tools "" --strict-mcp-config --no-session-persistence --output-format stream-json --include-partial-messages --verbose"#
+            #"claude -p --safe-mode --system-prompt "$NAB_SYSTEM" ${NAB_MODEL:+--model} ${NAB_MODEL:+"$NAB_MODEL"} ${NAB_EFFORT:+--effort} ${NAB_EFFORT:+"$NAB_EFFORT"} --tools "" --strict-mcp-config --no-session-persistence --output-format stream-json --include-partial-messages --verbose"#
         case .codexCLI:
             #"codex exec --skip-git-repo-check --sandbox read-only ${NAB_MODEL:+-m} ${NAB_MODEL:+"$NAB_MODEL"} ${NAB_EFFORT:+-c} ${NAB_EFFORT:+"model_reasoning_effort=$NAB_EFFORT"} -"#
         default: ""
@@ -211,6 +216,7 @@ public struct AISettings: Codable, Sendable, Equatable {
         """
     ]
     static let previousCommands: Set<String> = [
+        #"claude -p --system-prompt "$NAB_SYSTEM" ${NAB_MODEL:+--model} ${NAB_MODEL:+"$NAB_MODEL"} ${NAB_EFFORT:+--effort} ${NAB_EFFORT:+"$NAB_EFFORT"} --tools "" --strict-mcp-config --no-session-persistence --output-format stream-json --include-partial-messages --verbose"#,
         #"claude -p --system-prompt "$NAB_SYSTEM" ${NAB_MODEL:+--model} ${NAB_MODEL:+"$NAB_MODEL"} --tools "" --strict-mcp-config --no-session-persistence --output-format stream-json --include-partial-messages --verbose"#,
         #"codex exec --skip-git-repo-check --sandbox read-only ${NAB_MODEL:+-m} ${NAB_MODEL:+"$NAB_MODEL"} -"#,
         #"claude -p --system-prompt "$NAB_SYSTEM" ${NAB_MODEL:+--model "$NAB_MODEL"} --tools "" --strict-mcp-config --no-session-persistence"#,
