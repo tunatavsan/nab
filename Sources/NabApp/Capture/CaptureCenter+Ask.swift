@@ -12,6 +12,13 @@ extension CaptureCenter {
         case .success(let tab):
             // A short link names its item only after one request.
             guard let url = await openedLink(tab.url), let match = registry.match(url) else { return nil }
+            // A record already in the library opens as it is: no rack card, and its place in the list stays (A-23).
+            // One that failed is nabbed again, which retries it.
+            if let known = entry(match.entryID), known.phase != .failed {
+                dismissToast()
+                UIProbe.log("capture quiet=\(match.entryID)")
+                return match.entryID
+            }
             add(url, title: Self.cleanTitle(tab.title))
             return match.entryID
         case .failure(let error):

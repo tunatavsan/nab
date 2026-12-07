@@ -70,12 +70,30 @@ final class FloatingPanel: NSPanel {
         setFrameOrigin(NSPoint(x: min(max(x, visible.minX + 8), visible.maxX - frame.width - 8), y: top - frame.height))
     }
 
-    /// Top centre of the screen under the mouse, `offset` below the top of its visible frame.
-    func placeTopCenter(offset: CGFloat = 80) {
+    /// Top centre of `screen` (by default the screen under the mouse), `offset` below the top of its visible frame.
+    func placeTopCenter(offset: CGFloat = 80, on screen: NSScreen? = nil) {
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
+        let screen =
+            screen ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? .zero
         setFrameOrigin(NSPoint(x: visible.midX - frame.width / 2, y: visible.maxY - offset - frame.height))
+    }
+
+    /// Sizes the panel to its content's fitting size, keeping the top edge where it is.
+    func fitContent() {
+        let size = host.fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        setFrame(
+            NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
+        invalidateShadow()
+    }
+
+    /// Plays one swell on the content (`LightMotion.pulse`), unless Reduce Motion is on. True when it played.
+    @discardableResult
+    func pulse(reduceMotion: Bool = LightMotion.reduceMotion) -> Bool {
+        guard !reduceMotion, let layer = host.layer else { return false }
+        layer.add(LightMotion.pulse(size: host.bounds.size), forKey: "nab.pulse")
+        return true
     }
 
     /// Changes height in one step, keeping the top edge where it is.
@@ -89,9 +107,7 @@ final class FloatingPanel: NSPanel {
     }
 
     /// `probe` names the open animation for `NAB_FRAME_PROBE`.
-    func present(
-        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, probe: String? = nil
-    ) {
+    func present(reduceMotion: Bool = LightMotion.reduceMotion, probe: String? = nil) {
         motionToken += 1
         let wasVisible = isVisible
         // Reopened while lifting out: the close animation holds its last frame (collapsed, transparent) until
@@ -125,7 +141,7 @@ final class FloatingPanel: NSPanel {
     }
 
     func dismiss(
-        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, probe: String? = nil,
+        reduceMotion: Bool = LightMotion.reduceMotion, probe: String? = nil,
         completion: (() -> Void)? = nil
     ) {
         guard isVisible, !isClosing else {

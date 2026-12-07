@@ -40,6 +40,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.libraryWindow().showWelcome()
                 }))
         assistant.openSettings = { [weak self] in self?.showSettings() }
+        assistant.isShown = { [weak self] chat in
+            guard let self else { return false }
+            return askWindow.shows(chat: chat) || library?.shows(chat: chat) == true
+        }
+        assistant.answerEnded = { [weak self] chat, failed in self?.askWindow.answerEnded(chat: chat, failed: failed) }
         PlaybackRouter.shared.title = { [weak self] id in self?.center.entry(id)?.title }
         PlaybackRouter.shared.showInLibrary = { [weak self] id, seconds in
             self?.libraryWindow().showVideo(id, at: seconds)
@@ -90,10 +95,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
     }
 
-    /// ⌃⌥S: the question window on the front tab. A supported tab is nabbed like ⌃⌥N does (no copy) and the window
-    /// opens on that one record; without one it falls back to the session, or the latest record. Nothing is sent.
+    /// ⌃⌥S. With the window or its pill on screen, the table decides (a busy window steps aside, the pill comes
+    /// back as the window). Otherwise, in order (A-3): the newest chat with an answer being written or not yet
+    /// seen; else the front tab, nabbed like ⌃⌥N does (no copy) with the window on that one record, or the session,
+    /// or the latest record. Only the last way reads the front tab. Nothing is sent.
     private func askShortcut() {
-        if askWindow.isVisible { return askWindow.close() }
+        if askWindow.presence != .hidden { return askWindow.handle(.shortcut) }
+        if case .conversation(let chat) = AskScope.shortcutTarget(
+            pill: nil, writing: assistant.writing, unseen: assistant.unseenChats),
+            let ids = assistant.entryIDs(ofChat: chat), !ids.isEmpty
+        {
+            return askWindow.show(ids: ids, holdsSummary: true)
+        }
         Task {
             if let front = await center.nabFrontTabForAsk() {
                 askWindow.show(focus: front, holdsSummary: true)
@@ -105,6 +118,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if DEBUG
         private func runShortcut(_ name: String) {
+            // A scripted shortcut never reads the browser of the person at the Mac (K3).
+            guard ProcessInfo.processInfo.environment["NAB_FRONT_TAB"] != nil else {
+                return UIProbe.log("hook refused=shortcut:\(name) reason=no NAB_FRONT_TAB")
+            }
             switch name {
             case "nab": nabFrontTab()
             case "copy": center.copySession()

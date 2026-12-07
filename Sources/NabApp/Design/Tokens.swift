@@ -172,6 +172,16 @@ enum Radius {
     static let composer: CGFloat = 26
 }
 
+/// The pill an Ask window steps aside to while its answer is written (T2.3).
+enum PillMetrics {
+    static let height: CGFloat = 44
+    static let thumbWidth: CGFloat = 40
+    static let thumbHeight: CGFloat = 24
+    static let titleMaxWidth: CGFloat = 190
+    /// Below the top of the screen's visible frame.
+    static let topOffset: CGFloat = 12
+}
+
 /// Fixed geometry of the menu bar panel, so its height is known before SwiftUI lays it out and the
 /// window can grow downward in one step.
 enum PanelMetrics {

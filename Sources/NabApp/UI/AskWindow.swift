@@ -24,7 +24,13 @@ final class AskModel {
     var locked: [String]? { lockState.ids }
     /// A question went in: stay on its chat.
     func didAsk(_ ids: [String]) { lockState.lock(ids) }
-    var draft = ""
+    /// Unsent text per chat (A-2): closing, a trip to Settings or a refused send keep it; sending clears it.
+    var drafts: [String: String] = [:]
+    /// The text in the field: the draft of the chat the window is on.
+    var draft: String {
+        get { drafts[Conversation.id(for: ids)] ?? "" }
+        set { drafts[Conversation.id(for: ids)] = newValue }
+    }
     /// Set when the window came from a link or with a draft: no summary goes out until the user asks for one.
     var holdsSummary = false
     /// Bumped to move the cursor into the field.
@@ -59,6 +65,10 @@ enum AskMetrics {
 final class AskWindowController {
     private let panel: FloatingPanel
     private let model = AskModel()
+    /// Where the window is: open, gone, or stepped aside to the pill. Every move goes through `AskPresence.next`.
+    private(set) var presence = AskPresence.hidden
+    private let pill: FloatingPanel
+    private let pillModel = PillModel()
     private let center: CaptureCenter
     private let assistant: Assistant
     private let openLibrary: ([String]) -> Void
@@ -82,16 +92,21 @@ final class AskWindowController {
         panel = FloatingPanel(size: NSSize(width: AskMetrics.width, height: 360), cornerRadius: Radius.ring) {
             AskView(model: model, assistant: assistant, center: center)
         }
+        let pillModel = pillModel
+        pill = FloatingPanel(
+            size: NSSize(width: PillMetrics.height, height: PillMetrics.height), cornerRadius: Radius.ring
+        ) {
+            AskPill(model: pillModel, assistant: assistant, center: center)
+        }
+        pillModel.open = { [weak self] in self?.handle(.pillClick) }
+        pillModel.dismiss = { [weak self] in self?.handle(.pillDismiss) }
         model.cite = { [weak self] in self?.open($0) }
         model.openSettings = { [weak self] in
             self?.close()
             assistant.openSettings()
         }
         model.ensureSummary = { [weak self] in self?.ensureSummary() }
-        model.later = { [weak self] in
-            self?.model.choosing = false
-            self?.close()
-        }
+        model.later = { [weak self] in self?.close() }
         model.summarize = { [weak self] in _ = self?.summarizeNow() }
         model.sent = { [weak self] scope, pinned, count in self?.markUsed(scope: scope, pinned: pinned, count: count) }
         model.session = {
@@ -106,6 +121,9 @@ final class AskWindowController {
     /// `holdsSummary` (and with a `draft`, which only fills the field) nothing is sent until the user asks. A `focus`
     /// is the record the shortcut nabbed from the front tab: the scope starts on it whatever the session holds.
     func show(ids: [String]? = nil, focus: String? = nil, draft: String? = nil, holdsSummary: Bool = false) {
+        // A new opening turns the pill back into the window; the pill's answer keeps coming (T2.4).
+        if case .pill = presence { hidePill() }
+        model.choosing = false
         refresh()
         model.lockState.reset()
         model.focusID = focus
@@ -129,46 +147,156 @@ final class AskWindowController {
             model.pinned = nil
             model.scope = AskScope.initial(sessionIDs: model.sessionIDs)
         }
-        model.draft = draft ?? ""
+        if let draft { model.draft = draft }
         model.holdsSummary = holdsSummary || draft != nil
         ensureSummary()
         guard !isVisible else {
             model.focusRequest += 1
             panel.makeKey()
+            become(.window, chat: model.ids)
             return
         }
         // Reopened while closing: `present` cancels the close animation, and the panel stays where it is.
         if !panel.isVisible { panel.placeTopCenter(offset: AskMetrics.topOffset) }
+        presentWindow()
+    }
+
+    /// The close command (⌘W, the close button, "Later", a trip to Settings or the library): the window goes and no
+    /// pill comes, whatever is being written. A pill on screen stays.
+    func close() {
+        if presence == .window { handle(.closeCommand) }
+    }
+
+    /// Every way the window or its pill moves: the event and what the window knows go through the table.
+    func handle(_ event: AskEvent) {
+        let ids = presence == .window ? model.ids : pillModel.ids
+        let context = AskContext(
+            busy: assistant.isStreaming(ids) || assistant.isWaiting(ids), pinned: false,
+            sinceCitation: lastCitation.map { Date.now.timeIntervalSince($0) })
+        let next = AskPresence.next(presence, event, context)
+        guard next != presence else { return }
+        switch (presence, next) {
+        case (.window, .pill(let phase)): stepAside(phase)
+        case (.window, .hidden): hideWindow()
+        case (.pill, .window):
+            hidePill()
+            // The same chat, where the window was: `show()` is not called, so nothing about the scope changes.
+            presentWindow()
+        case (.pill, .hidden):
+            if event == .pillDismiss { assistant.markSeen(Conversation.id(for: pillModel.ids)) }
+            hidePill()
+            become(.hidden, chat: pillModel.ids)
+        case (.pill, .pill(let phase)):
+            pillModel.phase = phase
+            become(next, chat: pillModel.ids)
+            if phase == .ready, pill.pulse() { UIProbe.log("pill pulse") }
+        default: break
+        }
+    }
+
+    /// An answer ended; the pill on its chat turns ready or failed.
+    func answerEnded(chat: String, failed: Bool) {
+        guard case .pill = presence, Conversation.id(for: pillModel.ids) == chat else { return }
+        handle(.answerFinished(failed: failed))
+    }
+
+    /// The window is on screen on this chat.
+    func shows(chat: String) -> Bool { presence == .window && Conversation.id(for: model.ids) == chat }
+
+    private func presentWindow() {
         panel.present(probe: "ask.open")
         panel.makeKey()
         model.focusRequest += 1
         install()
-        UIProbe.log("ask presence=window chat=\(Conversation.id(for: model.ids))")
+        become(.window, chat: model.ids)
+        assistant.markSeen(Conversation.id(for: model.ids))
     }
 
-    func close() {
+    private func hideWindow() {
         removeMonitors()
-        let wasVisible = isVisible
+        model.choosing = false
         panel.dismiss(probe: "ask.close")
-        if wasVisible { UIProbe.log("ask presence=hidden chat=\(Conversation.id(for: model.ids))") }
+        become(.hidden, chat: model.ids)
+    }
+
+    /// Busy and sent away: the window goes and the pill comes, on the screen the window was on.
+    private func stepAside(_ phase: PillPhase) {
+        let screen = panel.screen
+        removeMonitors()
+        model.choosing = false
+        pillModel.ids = model.ids
+        pillModel.phase = phase
+        panel.dismiss(probe: "ask.close")
+        placePill(on: screen)
+        pill.present(probe: "pill.open")
+        become(.pill(phase), chat: pillModel.ids)
+        // The pill's text is laid out on the next pass; size it again then.
+        DispatchQueue.main.async { [weak self] in self?.placePill(on: screen) }
+    }
+
+    private func placePill(on screen: NSScreen?) {
+        pill.fitContent()
+        pill.placeTopCenter(offset: PillMetrics.topOffset, on: screen)
+    }
+
+    private func hidePill() {
+        pill.dismiss(probe: "pill.close")
+    }
+
+    private func become(_ next: AskPresence, chat ids: [String]) {
+        let changed = next != presence
+        presence = next
+        guard changed else { return }
+        let name =
+            switch next {
+            case .hidden: "hidden"
+            case .window: "window"
+            case .pill(let phase): "pill(\(phase))"
+            }
+        UIProbe.log("ask presence=\(name) chat=\(Conversation.id(for: ids)) draft=\(model.draft.count)")
+        if case .pill(let phase) = next { UIProbe.log("pill phase=\(phase)") }
     }
 
     #if DEBUG
         /// `NAB_OPEN`'s `ask:<name>` steps: the window's own events, driven without real keys or clicks.
         func simulate(_ name: String) {
-            switch name {
-            case "escape", "close": close()
-            case "outside": closeForOutsideClick()
+            let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
+            let text = parts.count == 2 ? parts[1].removingPercentEncoding ?? parts[1] : ""
+            switch parts.first ?? "" {
+            case "escape": handle(.escape)
+            case "close": handle(.closeCommand)
+            case "outside": handle(.outsideClick)
+            case "pill": handle(.pillClick)
+            case "dismiss": handle(.pillDismiss)
             case "summarize": summarizeNow()
+            case "draft": model.draft = text
+            case "send":
+                model.draft = text
+                send()
             default: UIProbe.log("hook unknown=ask:\(name)")
             }
         }
     #endif
 
-    /// A click outside closes the window, unless it is what following a timecode just caused: the browser coming
-    /// forward, the Automation prompt it can raise, the player or the library opening.
+    /// A click outside: a busy window steps aside to the pill, an idle one closes, unless the click is what following
+    /// a timecode just caused (the browser coming forward, the Automation prompt it can raise, the player or the
+    /// library opening).
     private func closeForOutsideClick() {
-        if AskScope.closesOnOutsideClick(sinceCitation: lastCitation.map { Date.now.timeIntervalSince($0) }) { close() }
+        handle(.outsideClick)
+    }
+
+    /// Sends the field's text about the window's records, as the send button does; a refused send keeps the draft.
+    private func send() {
+        let ids = model.ids
+        guard !assistant.isStreaming(ids), !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        let (scope, pinned) = (model.scope, model.pinned != nil)
+        if assistant.ask(model.draft, about: ids) {
+            model.draft = ""
+            model.didAsk(ids)
+            markUsed(scope: scope, pinned: pinned, count: ids.count)
+        }
     }
 
     private func removeMonitors() {
@@ -176,8 +304,8 @@ final class AskWindowController {
         monitors = []
     }
 
-    /// Follows a timecode from an answer: it plays through the router, or with ⌘ held opens the transcript in the
-    /// library. The window stays where it is either way.
+    /// Follows a timecode from an answer: it plays through the router and the window stays, or with ⌘ held opens the
+    /// transcript in the library and the window closes (A-13).
     func open(_ citation: Citation) {
         lastCitation = .now
         let ids = model.ids
@@ -187,6 +315,7 @@ final class AskWindowController {
         guard videos.indices.contains(index) else { return }
         if NSEvent.modifierFlags.contains(.command) {
             openVideo(videos[index].id, citation.seconds)
+            close()
         } else {
             PlaybackRouter.shared.play(entryID: videos[index].id, at: citation.seconds)
         }
@@ -299,7 +428,7 @@ final class AskWindowController {
         if flags.isEmpty {
             switch key {
             case kVK_Escape:
-                close()
+                handle(.escape)
                 return true
             case kVK_Tab:
                 toggleScope()
@@ -309,6 +438,9 @@ final class AskWindowController {
         }
         guard flags.contains(.command), !flags.contains(.option), !flags.contains(.control) else { return false }
         switch (key, flags.contains(.shift)) {
+        case (kVK_ANSI_W, false):
+            close()
+            return true
         case (kVK_ANSI_O, false):
             openInLibrary()
             return true

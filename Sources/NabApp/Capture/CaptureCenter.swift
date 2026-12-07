@@ -151,6 +151,7 @@ final class CaptureCenter {
         scheduleIdleClose()
         persistSession()
         if let copyMark { copyMarks[match.entryID] = copyMark }
+        UIProbe.log("capture add=\(match.entryID) reused=\(entries.contains { $0.id == match.entryID })")
         if let index = entries.firstIndex(where: { $0.id == match.entryID }) {
             var entry = entries.remove(at: index)
             entry.addedAt = .now

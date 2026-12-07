@@ -9,7 +9,7 @@ import Observation
 @Observable
 final class Assistant {
     var settings: AISettings {
-        didSet { if settings != oldValue { settings.save() } }
+        didSet { if settings != oldValue, persistsSettings { settings.save() } }
     }
     /// Every chat, newest first, for the home page and search. Loaded at launch.
     private(set) var conversations: [Conversation] = []
@@ -19,7 +19,17 @@ final class Assistant {
     @ObservationIgnored let previewCache = ChatPreviewCache()
     /// The clock a held question measures its wait with; tests and previews may replace it.
     @ObservationIgnored var clock: () -> ContinuousClock.Instant = { .now }
-    private(set) var streaming: Set<String> = []
+    private(set) var streaming: Set<String> = [] {
+        didSet { logStatus() }
+    }
+    /// Chats whose last answer ended while no surface showed them (T2.2); in memory only. A failed answer counts.
+    private(set) var unseen: Set<String> = [] {
+        didSet { logStatus() }
+    }
+    /// Whether a surface shows the chat now: the Ask window on it, or its page in the library. Set by the app delegate.
+    @ObservationIgnored var isShown: (String) -> Bool = { _ in false }
+    /// An answer of the chat ended (failed or not); the Ask window's pill follows it. Set by the app delegate.
+    @ObservationIgnored var answerEnded: (String, Bool) -> Void = { _, _ in }
     /// Questions typed while their record was still being read, by chat. They go out by themselves when the capture
     /// arrives, even if the window that took them is gone; kept in memory only.
     private(set) var waiting: [String: ChatMessage] = [:]
@@ -38,10 +48,21 @@ final class Assistant {
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var keyCache: [ProviderKind: String] = [:]
     private var keyRevision = 0
+    /// False while a debug fixture provides the provider: nothing the run changes is saved.
+    @ObservationIgnored private var persistsSettings = true
 
     init(center: CaptureCenter) {
         self.center = center
         settings = AISettings.load()
+        #if DEBUG
+            // Debug builds only: `NAB_AI_FIXTURE=<provider>` makes that provider the active one in memory and saves
+            // nothing for the whole run; `lmStudio` with no model takes `fake-model`, the stand-in server's.
+            if let raw = ProcessInfo.processInfo.environment["NAB_AI_FIXTURE"], let kind = ProviderKind(rawValue: raw) {
+                persistsSettings = false
+                settings.kind = kind
+                if kind == .lmStudio, settings.model.isEmpty { settings.model = "fake-model" }
+            }
+        #endif
         center.onRemove = { [weak self] ids in self?.entriesRemoved(ids) }
         Self.main = self
         Task { [weak self, store = center.store] in
@@ -136,6 +157,27 @@ final class Assistant {
     // MARK: Conversations
 
     func conversation(_ entryIDs: [String]) -> Conversation? { byID[Conversation.id(for: entryIDs)] }
+    /// The records a chat is about, by the chat's id.
+    func entryIDs(ofChat chat: String) -> [String]? { byID[chat]?.entryIDs }
+
+    /// A surface shows the chat: its answer is seen.
+    func markSeen(_ chat: String) {
+        if unseen.contains(chat) { unseen.remove(chat) }
+    }
+
+    /// Chats with an answer being written, newest first.
+    var writing: [String] { newestFirst(streaming) }
+    /// Chats with an answer nobody has seen yet, newest first.
+    var unseenChats: [String] { newestFirst(unseen) }
+
+    private func newestFirst(_ chats: Set<String>) -> [String] {
+        chats.sorted { (byID[$0]?.updatedAt ?? .distantPast, $0) > (byID[$1]?.updatedAt ?? .distantPast, $1) }
+    }
+
+    /// `status=working|unseen|idle` for scripted runs: an answer being written comes first.
+    private func logStatus() {
+        UIProbe.state("status", "=\(!streaming.isEmpty ? "working" : unseen.isEmpty ? "idle" : "unseen")")
+    }
     func isStreaming(_ entryIDs: [String]) -> Bool { streaming.contains(Conversation.id(for: entryIDs)) }
     /// How many of these records have a transcript to read.
     func transcriptCount(_ entryIDs: [String]) -> Int {
@@ -204,6 +246,7 @@ final class Assistant {
             streaming.remove(id)
             waiting[id] = nil
             byID[id] = nil
+            markSeen(id)
         }
         reindex()
         let store = center.store
@@ -223,6 +266,7 @@ final class Assistant {
     func clear(_ entryIDs: [String]) {
         let id = Conversation.id(for: entryIDs)
         tasks[id]?.cancel()
+        markSeen(id)
         byID[id] = Conversation(entryIDs: entryIDs)
         reindex()
         let store = center.store
@@ -391,8 +435,12 @@ final class Assistant {
         _ id: String, answerID: UUID, text: String, failure: String?, cancelled: Bool, summaryOf entryID: String?
     ) {
         tasks[id] = nil
-        streaming.remove(id)
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A cancelled answer only reaches a pill when its chat was cleared or removed: the pill says it failed.
+        let failed = cancelled || failure != nil || text.isEmpty
+        // Before the stream counts as over, so the status goes from working straight to unseen.
+        if !cancelled, !isShown(id) { unseen.insert(id) }
+        streaming.remove(id)
         update(id, answerID) { message in
             if let failure, !cancelled {
                 message.text = failure
@@ -404,6 +452,8 @@ final class Assistant {
                 message.text = text
             }
         }
+        // Also when the chat is gone, so a pill on it never keeps saying it is working.
+        answerEnded(id, failed)
         guard var conversation = byID[id] else { return }
         conversation.updatedAt = .now
         byID[id] = conversation

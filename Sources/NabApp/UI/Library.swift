@@ -49,6 +49,9 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Brings the window forward. One id opens that video, several (or `chat`) open a session page.
+    /// The window is on screen with the chat's page.
+    func shows(chat: String) -> Bool { window.isVisible && model.shownChat == chat }
+
     func show(select ids: [String], chat: Bool = false) {
         if chat || ids.count > 1 {
             if !ids.isEmpty { model.go(.session(ids)) }
@@ -147,7 +150,10 @@ final class LibraryModel {
         case welcome
     }
 
-    private(set) var route = Route.home
+    private(set) var route = Route.home {
+        // A page that shows a chat shows its answer: it is seen (T2.2).
+        didSet { if let chat = shownChat { assistant.markSeen(chat) } }
+    }
     /// The welcome's current step, kept here so a trip to Settings and back lands on the same step.
     var welcomeStep = 0
     private(set) var backStack: [Route] = []
@@ -178,6 +184,15 @@ final class LibraryModel {
         // A page reads `focus` when it appears, so a moment from an earlier visit must not scroll the next one.
         focus = nil
         UIProbe.log("route=\(route)")
+    }
+
+    /// The chat the current page shows, if it shows one.
+    var shownChat: String? {
+        switch route {
+        case .session(let ids): Conversation.id(for: ids)
+        case .video(let id): Conversation.id(for: [id])
+        default: nil
+        }
     }
 
     func goBack() {
