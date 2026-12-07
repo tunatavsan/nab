@@ -270,6 +270,8 @@ enum LibraryMetrics {
     static let chevronWidth: CGFloat = 14
     /// The rail beside a record's transcript or photos: cover, chips and chapters.
     static let railWidth: CGFloat = 280
+    /// The room around the player inside its cell (T8.2).
+    static let playerPadding: CGFloat = Space.l
 }
 
 /// Fixed geometry of the menu bar panel, so its height is known before SwiftUI lays it out and the

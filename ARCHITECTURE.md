@@ -227,6 +227,11 @@ Find in a transcript is one field (`TranscriptFindField`) in the transcript colu
 `TranscriptSearch`; the text under a chat title comes from `ChatStamp`, and a chat's title and excerpt from `ChatPreview`.
 Shared passage grouping lives in `TranscriptSupport.swift`.
 
+The player on a record's page (`RecordBody`) sits in a column beside the transcript, 46 % of the page's width between
+480 and 760 pt with 520 pt kept for the transcript, or above it at full width and at most 46 % of the height under
+1000 pt (`ThreadLayout`). Under it come the chips and the moments the record's answers quote, one timecode chip and its
+sentence each (`ThreadLayout.moments`).
+
 Removing items and clearing a chat take effect on screen at once and on disk six seconds later (`PendingRemoval`); a
 toast at the foot of the library offers Undo until then, and closing the library or quitting finishes what still waits.
 A new save under the same id cancels the waiting removal. While the library is in front, a confirmation such as

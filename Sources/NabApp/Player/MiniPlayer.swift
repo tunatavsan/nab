@@ -315,8 +315,8 @@ struct EmbeddedPlayer: View {
             }
             EmbedHostView()
                 .aspectRatio(16 / 9, contentMode: .fit)
-                .clipShape(.rect(cornerRadius: Radius.thumb, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous).strokeBorder(Palette.line))
+                .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.line))
         }
     }
 }

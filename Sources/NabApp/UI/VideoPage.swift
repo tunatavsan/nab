@@ -37,12 +37,14 @@ struct RecordBody: View {
     private var chapters: [Chapter] { capture?.chapters ?? [] }
 
     var body: some View {
-        HStack(spacing: Space.s) {
-            aside.frame(width: LibraryMetrics.railWidth).libraryCell()
+        Group {
             if capture?.isMedia == true {
-                MediaGallery(entry: entry, center: model.center).libraryCell(reading: true)
+                HStack(spacing: Space.s) {
+                    aside.frame(width: LibraryMetrics.railWidth).libraryCell()
+                    MediaGallery(entry: entry, center: model.center).libraryCell(reading: true)
+                }
             } else {
-                transcriptSection.libraryCell(reading: true)
+                GeometryReader { proxy in playerLayout(in: proxy.size) }
             }
         }
         .task(id: entry.id) { await loadTokens() }
@@ -101,6 +103,108 @@ struct RecordBody: View {
             return
         }
         tokens = await Task.detached { TokenEstimates.shared.tokens(for: capture) }.value
+    }
+
+    // MARK: Player column (T8.2)
+
+    /// The player's column beside the transcript, or the player above it when the page is narrow.
+    @ViewBuilder private func playerLayout(in size: CGSize) -> some View {
+        switch ThreadLayout.arrangement(
+            width: size.width, windowHeight: size.height, gap: Space.s, padding: LibraryMetrics.playerPadding)
+        {
+        case .beside(let column):
+            HStack(spacing: Space.s) {
+                VStack(alignment: .leading, spacing: 14) {
+                    playerView.frame(width: column - 2 * LibraryMetrics.playerPadding)
+                    lower
+                }
+                .padding(LibraryMetrics.playerPadding)
+                .frame(width: column)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .libraryCell()
+                transcriptSection.libraryCell(reading: true)
+            }
+        case .above(let player, let leftover):
+            VStack(spacing: Space.s) {
+                HStack(alignment: .top, spacing: LibraryMetrics.playerPadding) {
+                    playerView.frame(width: player.width)
+                    if leftover > 0 { lower.frame(width: leftover, height: player.height) }
+                    Spacer(minLength: 0)
+                }
+                .padding(LibraryMetrics.playerPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .libraryCell()
+                transcriptSection.libraryCell(reading: true)
+            }
+        }
+    }
+
+    private var playerView: some View {
+        Group {
+            if RecordActions.isEmbedded(playing: MiniPlayer.shared.embeddedVideoID, entryID: entry.id) {
+                EmbeddedPlayer()
+            } else if playable {
+                VideoCover(entry: entry, onClipboard: model.center.copiedIDs.contains(entry.id))
+                    .dragSource(entry, onMissing: model.center.noteMissing)
+            } else {
+                RecordCover(entry: entry)
+                    .dragSource(entry, onMissing: model.center.noteMissing)
+            }
+        }
+    }
+
+    /// Under the player: the chips, then the moments of the answers, which scroll on their own.
+    private var lower: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            chips
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    momentList
+                    if !chapters.isEmpty { chapterList }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.never)
+        }
+    }
+
+    private var moments: [ThreadLayout.Moment] {
+        ThreadLayout.moments(in: model.assistant.conversation([entry.id])?.messages ?? [])
+    }
+
+    @ViewBuilder private var momentList: some View {
+        let moments = moments
+        VStack(alignment: .leading, spacing: Space.s) {
+            HStack {
+                Text("Moments")
+                Spacer()
+                if !moments.isEmpty { Text("\(moments.count)").fontWeight(.regular) }
+            }
+            .font(Typeface.label)
+            .foregroundStyle(Palette.inkTertiary)
+            if moments.isEmpty {
+                HStack(spacing: Space.s) {
+                    Text("No answer yet").font(Typeface.meta).foregroundStyle(Palette.inkSecondary)
+                    Spacer(minLength: Space.s)
+                    NabButton("Summarize") { model.answerRequest += 1 }
+                }
+            } else {
+                ForEach(moments) { moment in
+                    HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                        TimecodeChip(moment.seconds, active: position == moment.seconds) {
+                            position = moment.seconds
+                            PlaybackRouter.shared.play(entryID: entry.id, at: moment.seconds)
+                        }
+                        .frame(width: ChipMetrics.blockColumn, alignment: .leading)
+                        Text(moment.sentence)
+                            .font(Typeface.meta)
+                            .foregroundStyle(Palette.inkSecondary)
+                            .lineLimit(ThreadLayout.sentenceLines)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Left column
@@ -617,8 +721,8 @@ private struct VideoCover: View {
                             .padding(8)
                     }
                 }
-                .clipShape(.rect(cornerRadius: Radius.thumb, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous).strokeBorder(Palette.line))
+                .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.line))
                 .contentShape(.rect)
         }
         .buttonStyle(PressableStyle(scale: 0.99))
@@ -668,8 +772,8 @@ private struct RecordCover: View {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).transition(.opacity)
                 }
             }
-            .clipShape(.rect(cornerRadius: Radius.thumb, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.thumb, style: .continuous).strokeBorder(Palette.line))
+            .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.line))
             .accessibilityLabel(entry.title)
             .task(id: entry.cardCovers) {
                 guard ThumbnailCache.cached(entry.cardCovers) == nil else { return }
