@@ -110,6 +110,8 @@ enum RackMetrics {
     static let thumbHeight: CGFloat = 36
     /// How far each of the two cards peeking under the stack shows.
     static let peek: CGFloat = 6
+    /// The smallest height of anything in a card that can be pressed.
+    static let minTarget = Space.minTarget
     /// About how long the card springs take to come to rest.
     static let settleDelay = 0.5
 
@@ -168,26 +170,31 @@ private struct RackView: View {
         let copied = card.entry.map { center.copiedIDs.contains($0.id) && $0.canShowClipboardMark } ?? false
         switch card.kind {
         case .fetching:
-            FetchingCard(
-                entry: card.entry, toast: toast, saving: card.entry.flatMap { center.savingProgress[$0.id] },
-                reduceMotion: reduceMotion
-            )
-            .onTapGesture { open(card.entry?.id) }
+            RackCardButton(label: RackText.openLabel(title: card.entry?.title ?? toast.title)) {
+                open(card.entry?.id)
+            } content: {
+                FetchingCard(
+                    entry: card.entry, toast: toast, saving: card.entry.flatMap { center.savingProgress[$0.id] },
+                    reduceMotion: reduceMotion)
+            }
         case .ready:
-            ReadyCard(entry: card.entry, toast: toast, copied: copied, noteMissing: center.noteMissing)
-                .onTapGesture { open(card.entry?.id) }
+            RackCardButton(label: RackText.openLabel(title: card.entry?.title ?? toast.title)) {
+                open(card.entry?.id)
+            } content: {
+                ReadyCard(entry: card.entry, toast: toast, copied: copied, noteMissing: center.noteMissing)
+            }
         case .stack:
             StackCard(
                 session: session, copied: !center.copiedIDs.isDisjoint(with: session.map(\.id)),
                 shortcuts: RackText.hints(map: ShortcutStore.shared.map, unavailable: ShortcutStore.shared.unavailable)
                     .map(\.action),
+                openSession: {
+                    center.dismissToast()
+                    openSession()
+                },
                 copyAll: { center.copySession() },
                 askAI: { ask(center.sessionSummaryIDs()) }
             )
-            .onTapGesture {
-                center.dismissToast()
-                openSession()
-            }
         case .answer:
             if let answer = toast.answer {
                 AnswerCard(
@@ -195,8 +202,8 @@ private struct RackView: View {
                     open: { openAnswer(answer) }, dismiss: { dismissAnswer(answer) })
             }
         case .message:
-            MessageCard(toast: toast) { center.saveAgain(toast.saveAgain) }
-                .onTapGesture { center.dismissToast() }
+            MessageCard(
+                toast: toast, dismiss: { center.dismissToast() }, saveAgain: { center.saveAgain(toast.saveAgain) })
         }
     }
 
@@ -207,6 +214,33 @@ private struct RackView: View {
 }
 
 // MARK: Cards
+
+/// A rack card (or the part of one) that acts when pressed: a real button, so VoiceOver and the keyboard reach it, named
+/// by what it does. Under the pointer it takes the same wash everywhere (`Palette.hover`), and it never gets smaller
+/// than `RackMetrics.minTarget`.
+private struct RackCardButton<Content: View>: View {
+    let label: String
+    var radius = Radius.cell
+    let action: () -> Void
+    @ViewBuilder let content: Content
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            content
+                .frame(minHeight: RackMetrics.minTarget)
+                .overlay {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(hovering ? Palette.hover : .clear)
+                        .allowsHitTesting(false)
+                }
+                .contentShape(.rect(cornerRadius: radius, style: .continuous))
+        }
+        .buttonStyle(PressableStyle(scale: 0.99))
+        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
+        .accessibilityLabel(label)
+    }
+}
 
 /// A card's cover: the first of `covers` that loads, so a saved photo or clip shows from its file on this Mac and
 /// the source's own cover stands in until then.
@@ -353,7 +387,11 @@ private struct AnswerCard: View {
     var body: some View {
         CardSurface(kind: .answer) {
             HStack(spacing: 10) {
-                Button(action: open) {
+                RackCardButton(
+                    label: AnswerCardText.accessibilityLabel(title: toast.title, status: toast.detail),
+                    radius: Radius.row,
+                    action: open
+                ) {
                     HStack(spacing: 10) {
                         RackThumb(covers: entry?.cardCovers ?? [toast.thumbnail].compactMap { $0 })
                         VStack(alignment: .leading, spacing: 2) {
@@ -362,18 +400,8 @@ private struct AnswerCard: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(AnswerCardText.accessibilityLabel(title: toast.title, status: toast.detail))
-                Button(action: dismiss) {
-                    Image(systemName: "xmark").font(Typeface.iconSmall).foregroundStyle(Palette.inkTertiary)
-                        .frame(width: Space.l, height: Space.l)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss")
-                .help("Dismiss")
+                DismissButton(label: RackText.dismissLabel(title: toast.title), action: dismiss)
             }
         }
         .frameProbe("toast.update", Double(toast.pulse))
@@ -393,34 +421,42 @@ private struct AnswerCard: View {
 
 private struct MessageCard: View {
     let toast: CaptureCenter.Toast
+    let dismiss: () -> Void
     let saveAgain: () -> Void
 
     var body: some View {
         CardSurface(kind: .message) {
             HStack(spacing: 10) {
-                if toast.tone == .failed {
-                    Image(systemName: "exclamationmark.circle.fill").font(Typeface.iconMark).foregroundStyle(
-                        Palette.error)
-                } else if toast.tone == .done {
-                    CheckDot(size: 18)
-                } else {
-                    LimeSpinner(size: 14)
+                RackCardButton(label: RackText.dismissLabel(title: toast.title), radius: Radius.row, action: dismiss) {
+                    message
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(toast.title).font(Typeface.rowTitle).foregroundStyle(Palette.ink).lineLimit(1)
-                    if !toast.detail.isEmpty {
-                        Text(toast.detail)
-                            .font(Typeface.meta)
-                            .foregroundStyle(toast.tone == .failed ? Palette.error : Palette.inkTertiary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
                 if !toast.saveAgain.isEmpty { NabButton("Save again", kind: .ghost, action: saveAgain) }
             }
         }
-        .accessibilityElement(children: .combine)
         .frameProbe("toast.update", Double(toast.pulse))
+    }
+
+    private var message: some View {
+        HStack(spacing: 10) {
+            if toast.tone == .failed {
+                Image(systemName: "exclamationmark.circle.fill").font(Typeface.iconMark).foregroundStyle(
+                    Palette.error)
+            } else if toast.tone == .done {
+                CheckDot(size: 18)
+            } else {
+                LimeSpinner(size: 14)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(toast.title).font(Typeface.rowTitle).foregroundStyle(Palette.ink).lineLimit(1)
+                if !toast.detail.isEmpty {
+                    Text(toast.detail)
+                        .font(Typeface.meta)
+                        .foregroundStyle(toast.tone == .failed ? Palette.error : Palette.inkTertiary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
     }
 }
 
@@ -428,6 +464,7 @@ private struct StackCard: View {
     let session: [Entry]
     let copied: Bool
     let shortcuts: [ShortcutAction]
+    let openSession: () -> Void
     let copyAll: () -> Void
     let askAI: () -> Void
 
@@ -452,21 +489,23 @@ private struct StackCard: View {
 
     private var front: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                stackedThumbs
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(RackText.header(Tally(session)))
-                        .font(Typeface.rowTitle).foregroundStyle(Palette.ink)
-                        .contentTransition(.numericText())
-                    Text(RackText.stackSubtitle(copied: copied))
-                        .font(Typeface.meta).foregroundStyle(Palette.inkSecondary).lineLimit(1)
+            RackCardButton(label: RackText.sessionLabel(Tally(session)), radius: Radius.row, action: openSession) {
+                HStack(spacing: 10) {
+                    stackedThumbs
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(RackText.header(Tally(session)))
+                            .font(Typeface.rowTitle).foregroundStyle(Palette.ink)
+                            .contentTransition(.numericText())
+                        Text(RackText.stackSubtitle(copied: copied))
+                            .font(Typeface.meta).foregroundStyle(Palette.inkSecondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .frame(height: 34)
             }
-            .frame(height: 34)
             HStack(spacing: 6) {
-                RackButton(title: "Copy all", combo: combo(.copySession), action: copyAll)
-                RackButton(title: "Ask AI", combo: combo(.summarize), primary: true, action: askAI)
+                NabButton("Copy all", combo: combo(.copySession), fullWidth: true, action: copyAll)
+                NabButton("Ask AI", combo: combo(.summarize), kind: .primary, fullWidth: true, action: askAI)
             }
         }
         .padding(RackMetrics.cardPadding)
@@ -491,38 +530,24 @@ private struct StackCard: View {
     }
 }
 
-private struct RackButton: View {
-    let title: String
-    var combo: KeyCombo?
-    var primary = false
+/// The ✕ of a card: a 24 pt target with the card language's hover wash.
+private struct DismissButton: View {
+    let label: String
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title).font(Typeface.button)
-                KeyCaps(combo, surface: primary ? .accent : .neutral)
-            }
-            .foregroundStyle(primary ? Palette.onAccent : Palette.ink)
-            .frame(maxWidth: .infinity)
-            .frame(height: 30)
-            .background(fill, in: .rect(cornerRadius: Radius.row, style: .continuous))
-            .overlay {
-                if !primary {
-                    RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(Palette.line)
-                }
-            }
-            .contentShape(.rect(cornerRadius: Radius.row, style: .continuous))
+            Image(systemName: "xmark").font(Typeface.iconSmall)
+                .foregroundStyle(hovering ? Palette.ink : Palette.inkTertiary)
+                .frame(width: RackMetrics.minTarget, height: RackMetrics.minTarget)
+                .background(hovering ? Palette.hover : .clear, in: .circle)
+                .contentShape(.circle)
         }
-        .buttonStyle(PressableStyle(scale: 0.97))
+        .buttonStyle(PressableStyle(scale: 0.92))
         .onHover { over in withAnimation(Motion.snap) { hovering = over } }
-        .accessibilityLabel(title)
-    }
-
-    private var fill: Color {
-        if primary { return hovering ? Palette.accent.opacity(0.9) : Palette.accent }
-        return hovering ? Palette.selected : Palette.raised
+        .accessibilityLabel(label)
+        .help("Dismiss")
     }
 }
 

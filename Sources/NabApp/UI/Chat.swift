@@ -177,7 +177,7 @@ struct ChatView: View {
             RoundedRectangle(cornerRadius: Radius.composer, style: .continuous)
                 .strokeBorder(composing ? Palette.lineStrong : Palette.line)
         )
-        .shadow(color: .black.opacity(0.28), radius: 20, y: 10)
+        .shadow(color: Palette.shadowSoft, radius: 20, y: 10)
         .animation(Motion.snap, value: composing)
         .frame(maxWidth: Space.chatWidth)
         .padding(.horizontal, Space.xl)

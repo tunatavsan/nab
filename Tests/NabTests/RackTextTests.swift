@@ -41,8 +41,64 @@ import Testing
         #expect(RackText.clipboardTitle(copied: false) == "Ready")
     }
 
-    @Test func tokenEstimateCountsTranscriptText() {
-        #expect(RackText.estimatedTokens(characters: 4_000) == 1_000)
+    @Test func tokensRoundTheSameAtEveryEdge() {
+        #expect(RackText.tokens(0) == "~0 tokens")
+        #expect(RackText.tokens(999) == "~999 tokens")
+        #expect(RackText.tokens(1_000) == "~1.0k tokens")
+        #expect(RackText.tokens(9_949) == "~9.9k tokens")
+        // Rounds up to ten thousand without printing "10.0k".
+        #expect(RackText.tokens(9_950) == "~10k tokens")
+        #expect(RackText.tokens(66_148) == "~66k tokens")
+        #expect(RackText.tokens(1_234_567) == "~1,235k tokens")
+    }
+
+    @Test func oneItemHasOneTokenFigureEverywhere() {
+        let capture = PackGolden.captures[0]
+        let count = ContextPack.estimatedTokens(of: capture)
+        #expect(count == ContextPack.estimatedTokens(ContextPack.render([capture])))
+        #expect(count > 0)
+        // The line under a card, the page chip and the copy hint all print this one string.
+        #expect(RackText.detail(language: nil, tokens: count) == RackText.tokens(count))
+    }
+
+    @Test func aTokenEstimateIsComputedOncePerVersionOfARecord() {
+        let cache = TokenEstimates()
+        var calls = 0
+        var capture = PackGolden.captures[0]
+        func ask() -> Int {
+            cache.tokens(for: capture) {
+                calls += 1
+                return ContextPack.estimatedTokens(of: $0)
+            }
+        }
+        let first = ask()
+        #expect(ask() == first && calls == 1)
+        capture.aiSummary = (capture.aiSummary ?? "") + " and a longer answer than before"
+        let second = ask()
+        #expect(calls == 2 && second > first)
+        #expect(cache.tokens(for: capture) == ContextPack.estimatedTokens(of: capture))
+        // Another record has its own entry.
+        let other = PackGolden.captures[1]
+        #expect(cache.tokens(for: other) == ContextPack.estimatedTokens(of: other))
+        #expect(ask() == second && calls == 2)
+    }
+
+    @Test func cardLabelsSayTheAction() {
+        #expect(RackText.openLabel(title: "Talk") == "Open Talk in the library")
+        #expect(RackText.dismissLabel(title: "Talk") == "Dismiss Talk")
+        #expect(RackText.sessionLabel(Tally(videos: 2)) == "Open the session, 2 videos")
+    }
+
+    @Test func aBadgeShrinksWithItsThumbnail() {
+        let small = ThumbBadge.metrics(forWidth: 72)
+        let large = ThumbBadge.metrics(forWidth: 160)
+        #expect(small.compact && !large.compact)
+        #expect(small.inset < large.inset && small.horizontal < large.horizontal)
+        // The gap to the corner stays a small share of the picture at both sizes.
+        #expect(small.inset <= 72 / 16)
+        #expect(large.inset <= 160 / 16)
+        #expect(ThumbBadge.metrics(forWidth: ThumbBadge.compactBelow - 1).compact)
+        #expect(!ThumbBadge.metrics(forWidth: ThumbBadge.compactBelow).compact)
     }
 
     @Test func earlierTodayCountsOnlyTodaysEntriesOutsideTheSession() {

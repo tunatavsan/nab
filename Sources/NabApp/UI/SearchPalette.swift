@@ -122,7 +122,7 @@ struct SearchPalette: View {
         let groups = groups
         let rows = groups.flatMap(\.rows)
         ZStack(alignment: .top) {
-            Color(red: 8 / 255, green: 9 / 255, blue: 12 / 255).opacity(0.55)
+            Palette.paletteScrim
                 .ignoresSafeArea()
                 .onTapGesture { model.searchQuery = nil }
                 .accessibilityHidden(true)
@@ -138,9 +138,11 @@ struct SearchPalette: View {
                 footer(selected: rows.indices.contains(selection) ? rows[selection] : nil)
             }
             .frame(width: 660)
-            .groundGlass(in: .rect(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.lineStrong))
-            .shadow(color: .black.opacity(0.4), radius: 28, y: 14)
+            .groundGlass(in: .rect(cornerRadius: Radius.palette, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Radius.palette, style: .continuous).strokeBorder(Palette.lineStrong)
+            )
+            .shadow(color: Palette.shadowDeep, radius: 28, y: 14)
             .padding(.top, 84)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Search")
@@ -175,7 +177,7 @@ struct SearchPalette: View {
 
     private var field: some View {
         HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium))
+            Image(systemName: "magnifyingglass").font(Typeface.iconPalette)
                 .foregroundStyle(Palette.inkSecondary)
             TextField(
                 "Search titles, chats and transcripts",
@@ -184,12 +186,14 @@ struct SearchPalette: View {
                 text: Binding(get: { query }, set: { if model.searchQuery != nil { model.searchQuery = $0 } })
             )
             .textFieldStyle(.plain)
-            .font(DMSans.font(18))
+            .font(Typeface.paletteInput)
             .focused($focused)
             .accessibilityLabel("Search")
             Text("esc").font(Typeface.mono).foregroundStyle(Palette.inkTertiary)
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.controlBorder))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.small, style: .continuous).strokeBorder(Palette.controlBorder)
+                )
                 .accessibilityHidden(true)
         }
         .padding(.leading, 20).padding(.trailing, 16)
@@ -405,7 +409,7 @@ private struct PaletteRowView: View {
                 lead
                 VStack(alignment: .leading, spacing: 2) {
                     Text(styled(primary)).font(Typeface.body).lineLimit(1)
-                        .foregroundStyle(Palette.ink.opacity(0.85))
+                        .foregroundStyle(Palette.inkRow)
                     if let passage {
                         Text(styled(passage)).font(Typeface.meta).lineLimit(1)
                             .foregroundStyle(Palette.inkSecondary)
@@ -419,8 +423,10 @@ private struct PaletteRowView: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .frame(minHeight: 44)
-            .background(selected ? Palette.selected : .clear, in: .rect(cornerRadius: 12, style: .continuous))
-            .contentShape(.rect(cornerRadius: 12, style: .continuous))
+            .background(
+                selected ? Palette.selected : .clear, in: .rect(cornerRadius: Radius.rowCard, style: .continuous)
+            )
+            .contentShape(.rect(cornerRadius: Radius.rowCard, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.99))
         .accessibilityLabel(label)
@@ -446,7 +452,7 @@ private struct PaletteRowView: View {
     }
 
     private func iconBox(_ name: String) -> some View {
-        Image(systemName: name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.inkSecondary)
+        Image(systemName: name).font(Typeface.iconRow).foregroundStyle(Palette.inkSecondary)
             .frame(width: 48, height: 27)
             .background(Palette.control, in: .rect(cornerRadius: Radius.chip, style: .continuous))
     }

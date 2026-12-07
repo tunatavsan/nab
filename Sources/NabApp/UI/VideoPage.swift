@@ -91,7 +91,7 @@ struct RecordBody: View {
             tokens = nil
             return
         }
-        tokens = await Task.detached { ContextPack.estimatedTokens(ContextPack.render([capture])) }.value
+        tokens = await Task.detached { TokenEstimates.shared.tokens(for: capture) }.value
     }
 
     // MARK: Left column
@@ -122,7 +122,7 @@ struct RecordBody: View {
             FlowRow(spacing: 6) {
                 InfoChip(text: transcript.languageName ?? transcript.languageCode)
                 if transcript.isGenerated { InfoChip(text: "auto-generated") }
-                if let tokens { InfoChip(text: "~\(tokens.formatted()) tokens") }
+                if let tokens { InfoChip(text: RackText.tokens(tokens)) }
             }
         }
     }
@@ -213,48 +213,9 @@ struct RecordBody: View {
     }
 
     private var findField: some View {
-        HStack(spacing: Space.s) {
-            Image(systemName: "magnifyingglass").font(Typeface.iconSmall).foregroundStyle(Palette.inkSecondary)
-            TextField("Find in transcript", text: $query)
-                .textFieldStyle(.plain)
-                .font(Typeface.body)
-                .foregroundStyle(Palette.ink)
-                .focused($finding)
-                .onSubmit { step(forward: true) }
-                .onKeyPress(.return, phases: .down) { press in
-                    guard press.modifiers.contains(.shift) else { return .ignored }
-                    step(forward: false)
-                    return .handled
-                }
-                .onKeyPress(.escape, phases: .down) { _ in
-                    guard !query.isEmpty else { return .ignored }
-                    query = ""
-                    return .handled
-                }
-                .accessibilityLabel("Find in transcript")
-            if search.isActive {
-                Text(counter).font(Typeface.meta).foregroundStyle(Palette.inkTertiary).lineLimit(1).fixedSize()
-                HStack(spacing: 0) {
-                    FieldIconButton(symbol: "chevron.up", help: "Previous match (⇧Return)") { step(forward: false) }
-                    FieldIconButton(symbol: "chevron.down", help: "Next match (Return)") { step(forward: true) }
-                }
-                .disabled(search.matches.isEmpty)
-            }
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .frame(width: 250, height: 30)
-        .background(Palette.raised, in: .rect(cornerRadius: 9, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(finding ? Palette.accent : Palette.line, lineWidth: finding ? 1.5 : 1)
-        )
-        .animation(Motion.snap, value: finding)
-    }
-
-    private var counter: String {
-        guard let current, !search.matches.isEmpty else { return "No matches" }
-        return "\(current + 1) of \(search.matches.count)"
+        TranscriptFindField(
+            query: $query, focus: $finding, search: search, current: current, width: 250
+        ) { step(forward: $0) }
     }
 
     private struct SearchKey: Equatable {
@@ -622,7 +583,7 @@ private struct VideoCover: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(
-                                Color.black.opacity(0.62), in: .rect(cornerRadius: Radius.chip, style: .continuous)
+                                Palette.scrimBadge, in: .rect(cornerRadius: Radius.chip, style: .continuous)
                             )
                             .padding(8)
                     }
@@ -634,7 +595,7 @@ private struct VideoCover: View {
         .buttonStyle(PressableStyle(scale: 0.99))
         .onHover { over in withAnimation(Motion.snap) { hovering = over } }
         .help("Play the video")
-        .accessibilityLabel("Open the video")
+        .accessibilityLabel("Play the video")
         .task(id: entry.id) {
             guard CoverCache.cached(entry) == nil else { return }
             let loaded = await CoverCache.image(for: entry)

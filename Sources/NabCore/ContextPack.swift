@@ -84,10 +84,67 @@ public enum ContextPack {
         text.replacing(#/<(/?)(source|nab_context)\b/#.ignoresCase()) { "&lt;\($0.output.1)\($0.output.2)" }
     }
 
-    /// Rough size for display; models differ, so it is labelled as an estimate wherever shown.
+    /// The one token estimate: a quarter of the bytes. Models differ, so it is labelled as an estimate wherever shown
+    /// (`RackText.tokens` is the one way to print it).
     public static func estimatedTokens(_ text: String) -> Int { text.utf8.count / 4 }
+
+    /// The estimate for one record as it is copied or sent: its own pack. A card, a page and a copy of the same item
+    /// therefore give the same number. Walks the whole transcript, so a view keeps the result instead of asking per frame.
+    public static func estimatedTokens(of capture: Capture) -> Int { estimatedTokens(render([capture])) }
 
     private static func isoDay(_ date: Date) -> String {
         date.formatted(.iso8601.year().month().day())
+    }
+}
+
+/// Token estimates kept per record, so a card or a page that draws again does not walk a four-hour transcript again.
+/// A record's estimate is asked again only when something the pack prints about it changed.
+public final class TokenEstimates: @unchecked Sendable {
+    public static let shared = TokenEstimates()
+
+    /// What the pack prints, cheaply told: sizes, not contents. A capture is rewritten whole, never edited in place
+    /// to the same sizes, so a changed pack always changes one of these.
+    struct Version: Hashable {
+        let title: Int
+        let summary: Int
+        let aiSummary: Int
+        let chapters: Int
+        let segments: Int
+        let media: Int
+        let languageCode: String?
+
+        init(_ capture: Capture) {
+            title = capture.title.utf8.count
+            summary = capture.summary?.utf8.count ?? -1
+            aiSummary = capture.aiSummary?.utf8.count ?? -1
+            chapters = capture.chapters.count
+            segments = capture.transcript?.segments.count ?? -1
+            media = capture.media.count
+            languageCode = capture.transcript?.languageCode
+        }
+    }
+
+    private let lock = NSLock()
+    private var stored: [String: (version: Version, tokens: Int)] = [:]
+
+    public init() {}
+
+    /// The estimate for `capture`'s own pack (`ContextPack.estimatedTokens(of:)`), computed once per version.
+    public func tokens(for capture: Capture) -> Int { tokens(for: capture, compute: ContextPack.estimatedTokens(of:)) }
+
+    func tokens(for capture: Capture, compute: (Capture) -> Int) -> Int {
+        let version = Version(capture)
+        let key = "\(capture.source.rawValue):\(capture.sourceID)"
+        lock.lock()
+        if let hit = stored[key], hit.version == version {
+            lock.unlock()
+            return hit.tokens
+        }
+        lock.unlock()
+        let value = compute(capture)
+        lock.lock()
+        stored[key] = (version, value)
+        lock.unlock()
+        return value
     }
 }

@@ -42,7 +42,7 @@ enum TranscriptText {
     }
 }
 
-/// A small icon button for field adornments: 18 pt, quiet until hovered.
+/// A small icon button for field adornments: `Space.minTarget` square, quiet until hovered.
 struct FieldIconButton: View {
     let symbol: String
     let help: String
@@ -54,13 +54,70 @@ struct FieldIconButton: View {
             Image(systemName: symbol)
                 .font(Typeface.iconSmall)
                 .foregroundStyle(hovering ? Palette.ink : Palette.inkSecondary)
-                .frame(width: 20, height: 20)
-                .background(hovering ? Palette.hover : .clear, in: .rect(cornerRadius: 5, style: .continuous))
+                .frame(width: Space.minTarget, height: Space.minTarget)
+                .background(
+                    hovering ? Palette.hover : .clear, in: .rect(cornerRadius: Radius.small, style: .continuous)
+                )
                 .contentShape(.rect)
         }
         .buttonStyle(PressableStyle())
         .onHover { over in withAnimation(Motion.snap) { hovering = over } }
         .help(help)
         .accessibilityLabel(help)
+    }
+}
+
+/// The one find field of a transcript, for the reading column and the chat's drawer: the same look, the same keys
+/// (Return next, ⇧Return previous, Esc clears), the same counter and arrows. The owner keeps the hit that is current.
+struct TranscriptFindField: View {
+    @Binding var query: String
+    var focus: FocusState<Bool>.Binding
+    let search: TranscriptSearch
+    let current: Int?
+    /// A fixed width, or nil to fill the room given.
+    var width: CGFloat?
+    let step: (_ forward: Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            Image(systemName: "magnifyingglass").font(Typeface.iconSmall).foregroundStyle(Palette.inkSecondary)
+            TextField("Find in transcript", text: $query)
+                .textFieldStyle(.plain)
+                .font(Typeface.body)
+                .foregroundStyle(Palette.ink)
+                .focused(focus)
+                .onSubmit { step(true) }
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.contains(.shift) else { return .ignored }
+                    step(false)
+                    return .handled
+                }
+                .onKeyPress(.escape, phases: .down) { _ in
+                    guard !query.isEmpty else { return .ignored }
+                    query = ""
+                    return .handled
+                }
+                .accessibilityLabel("Find in transcript")
+            if search.isActive {
+                Text(search.counterText(current: current))
+                    .font(Typeface.meta).foregroundStyle(Palette.inkTertiary).lineLimit(1).fixedSize()
+                HStack(spacing: 0) {
+                    FieldIconButton(symbol: "chevron.up", help: "Previous match (⇧Return)") { step(false) }
+                    FieldIconButton(symbol: "chevron.down", help: "Next match (Return)") { step(true) }
+                }
+                .disabled(search.matches.isEmpty)
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        // 30 pt holds the 24 pt arrows with a 3 pt margin above and below.
+        .frame(width: width, height: 30)
+        .background(Palette.raised, in: .rect(cornerRadius: Radius.find, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.find, style: .continuous)
+                .strokeBorder(
+                    focus.wrappedValue ? Palette.accent : Palette.line, lineWidth: focus.wrappedValue ? 1.5 : 1)
+        )
+        .animation(Motion.snap, value: focus.wrappedValue)
     }
 }

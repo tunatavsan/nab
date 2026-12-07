@@ -110,106 +110,7 @@ private struct LibraryCell: ViewModifier {
     }
 }
 
-// MARK: Text
-
-struct SectionLabel: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        Text(text).font(Typeface.label).foregroundStyle(Palette.inkTertiary)
-    }
-}
-
 // MARK: Controls
-
-/// A tool in the top cell: symbol over label. On hover the symbol lifts, and the label
-/// gives way to the tool's shortcut.
-struct ToolTile: View {
-    let symbol: String
-    let title: String
-    var shortcut: String?
-    var enabled = true
-    @Binding var hovered: String?
-    let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var isHovered: Bool { hovered == title }
-    private var dimmed: Bool { hovered != nil && !isHovered }
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(Typeface.iconTool)
-                    .frame(width: 26, height: 26)
-                    .scaleEffect(isHovered && !reduceMotion ? 1.16 : 1)
-                    .offset(y: isHovered && !reduceMotion ? -2 : 0)
-                ZStack {
-                    Text(title)
-                        .font(Typeface.label)
-                        .opacity(isHovered && shortcut != nil ? 0 : 1)
-                    if let shortcut {
-                        Text(shortcut)
-                            .font(Typeface.mono)
-                            .foregroundStyle(Palette.inkSecondary)
-                            .offset(y: isHovered ? 0 : 3)
-                            .opacity(isHovered ? 1 : 0)
-                    }
-                }
-                .frame(height: 15)
-            }
-            .foregroundStyle(Palette.ink)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .padding(.horizontal, Space.xs)
-            .contentShape(.rect)
-        }
-        .buttonStyle(PressableStyle())
-        .disabled(!enabled)
-        .opacity(enabled ? (dimmed ? 0.5 : 1) : 0.35)
-        .onHover { over in
-            withAnimation(Motion.resolved(Motion.lift, reduceMotion: reduceMotion)) {
-                hovered = over ? title : (hovered == title ? nil : hovered)
-            }
-        }
-    }
-}
-
-/// The full-width capsule for the panel's main action.
-struct PrimaryButton: View {
-    let title: String
-    let symbol: String
-    var trailing: String?
-    var enabled = true
-    let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: symbol)
-                    .font(Typeface.iconAction)
-                    .scaleEffect(hovering && !reduceMotion ? 1.12 : 1)
-                    .contentTransition(.symbolEffect(.replace))
-                Text(title).font(Typeface.button)
-                    .contentTransition(.opacity)
-                if let trailing {
-                    Text(trailing).font(Typeface.mono).opacity(0.75)
-                        .contentTransition(.numericText())
-                }
-            }
-            .foregroundStyle(Palette.onAccent)
-            .frame(maxWidth: .infinity, minHeight: PanelMetrics.buttonHeight)
-            .background(Capsule().fill(Palette.accent))
-            .overlay(Capsule().fill(Palette.onAccent.opacity(hovering && enabled ? 0.08 : 0)))
-            .opacity(enabled ? 1 : 0.5)
-            .contentShape(.capsule)
-        }
-        .buttonStyle(PressableStyle(scale: 0.97))
-        .disabled(!enabled)
-        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
-    }
-}
 
 /// A 30 pt round icon button for panel headers and chat message actions.
 struct IconButton: View {
@@ -233,50 +134,6 @@ struct IconButton: View {
     }
 }
 
-/// "Clear": a quiet text action that brightens on hover.
-struct LinkButton: View {
-    let title: String
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title).font(Typeface.label)
-                .foregroundStyle(hovering ? Palette.accentInk : Palette.inkSecondary)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
-    }
-}
-
-/// A text button that answers a click with a short-lived confirmation ("Copied").
-struct ConfirmingButton: View {
-    let title: String
-    let confirmation: String
-    let systemImage: String
-    var prominent = false
-    let action: () -> Void
-    @State private var confirmed = false
-
-    var body: some View {
-        Button {
-            action()
-            withAnimation(Motion.snap) { confirmed = true }
-            Task {
-                try? await Task.sleep(for: .seconds(1.4))
-                withAnimation(Motion.settle) { confirmed = false }
-            }
-        } label: {
-            Label(confirmed ? confirmation : title, systemImage: confirmed ? "checkmark" : systemImage)
-                .contentTransition(.symbolEffect(.replace))
-                .font(Typeface.button)
-        }
-        .buttonStyle(.glass)
-        .tint(prominent ? Palette.accent : nil)
-    }
-}
-
 // MARK: Entries
 
 /// A 16:9 thumbnail. While the entry is fetching it dims and shows progress; a failure shows a mark.
@@ -293,6 +150,20 @@ struct Thumbnail: View {
     var showsDuration = false
     var badge: Badge?
     @State private var loaded: NSImage?
+
+    /// The badge and its gap to the corner follow the picture's width (U-34).
+    private var badgeMetrics: ThumbBadge { .metrics(forWidth: Double(width)) }
+
+    private func scrimBadge(_ text: String) -> some View {
+        let metrics = badgeMetrics
+        return Text(text)
+            .font(metrics.compact ? Typeface.monoSmall : Typeface.mono)
+            .foregroundStyle(Palette.onScrim)
+            .padding(.horizontal, metrics.horizontal)
+            .padding(.vertical, metrics.vertical)
+            .background(Palette.scrimBadge, in: .rect(cornerRadius: Radius.chip, style: .continuous))
+            .padding(metrics.inset)
+    }
 
     var body: some View {
         ZStack {
@@ -314,27 +185,12 @@ struct Thumbnail: View {
         }
         .frame(width: width, height: width * 9 / 16)
         .overlay(alignment: .bottomTrailing) {
-            if showsDuration, !entry.durationText.isEmpty {
-                Text(entry.durationText)
-                    .font(Typeface.mono)
-                    .foregroundStyle(Palette.onScrim)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.62), in: .rect(cornerRadius: Radius.chip, style: .continuous))
-                    .padding(8)
-            }
+            if showsDuration, !entry.durationText.isEmpty { scrimBadge(entry.durationText) }
         }
         .overlay(alignment: .topLeading) {
             switch badge {
-            case .clipboard: ClipboardBadge().padding(8)
-            case .index(let number):
-                Text("\(number)")
-                    .font(Typeface.mono)
-                    .foregroundStyle(Palette.onScrim)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.62), in: .rect(cornerRadius: Radius.chip, style: .continuous))
-                    .padding(8)
+            case .clipboard: ClipboardBadge().padding(badgeMetrics.inset)
+            case .index(let number): scrimBadge("\(number)")
             case nil: EmptyView()
             }
         }
@@ -406,10 +262,11 @@ enum ThumbnailCache {
 
 // MARK: Buttons and chips
 
-/// The shared button: lime primary, bordered secondary, quiet ghost.
+/// The shared button: lime primary, bordered secondary, quiet ghost. `.tile` is the panel's stacked form, a label over
+/// its shortcut that fills the height it is given.
 struct NabButton: View {
     enum Kind { case primary, secondary, ghost }
-    enum Size { case regular, large }
+    enum Size { case regular, large, tile }
 
     let title: String
     var shortcut: String?
@@ -436,6 +293,33 @@ struct NabButton: View {
 
     var body: some View {
         Button(action: action) {
+            label
+                .foregroundStyle(foreground)
+                .padding(.horizontal, horizontalPadding)
+                .frame(maxWidth: fullWidth || size == .tile ? .infinity : nil)
+                .frame(maxHeight: size == .tile ? .infinity : nil)
+                .frame(height: height)
+                .background(fill, in: .rect(cornerRadius: Radius.row, style: .continuous))
+                .overlay {
+                    if kind == .secondary {
+                        RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(Palette.line)
+                    }
+                }
+                .contentShape(.rect(cornerRadius: Radius.row, style: .continuous))
+        }
+        .buttonStyle(PressableStyle(scale: 0.97))
+        .opacity(enabled ? 1 : 0.45)
+        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
+        .accessibilityLabel(title)
+    }
+
+    @ViewBuilder private var label: some View {
+        if size == .tile {
+            VStack(spacing: 3) {
+                Text(title).font(Typeface.button)
+                KeyCaps(combo, surface: kind == .primary ? .accent : .neutral)
+            }
+        } else {
             HStack(spacing: Space.s) {
                 Text(title).font(Typeface.button)
                 if let shortcut {
@@ -444,22 +328,23 @@ struct NabButton: View {
                 }
                 KeyCaps(combo, surface: kind == .primary ? .accent : .neutral)
             }
-            .foregroundStyle(foreground)
-            .padding(.horizontal, size == .large ? 16 : 12)
-            .frame(maxWidth: fullWidth ? .infinity : nil)
-            .frame(height: size == .large ? 36 : 30)
-            .background(fill, in: .rect(cornerRadius: Radius.row, style: .continuous))
-            .overlay {
-                if kind == .secondary {
-                    RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(Palette.line)
-                }
-            }
-            .contentShape(.rect(cornerRadius: Radius.row, style: .continuous))
         }
-        .buttonStyle(PressableStyle(scale: 0.97))
-        .opacity(enabled ? 1 : 0.45)
-        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
-        .accessibilityLabel(title)
+    }
+
+    private var horizontalPadding: CGFloat {
+        switch size {
+        case .regular: 12
+        case .large: 16
+        case .tile: Space.xs
+        }
+    }
+
+    private var height: CGFloat? {
+        switch size {
+        case .regular: 30
+        case .large: 36
+        case .tile: nil
+        }
     }
 
     private var foreground: Color {
@@ -472,7 +357,7 @@ struct NabButton: View {
 
     private var fill: Color {
         switch kind {
-        case .primary: hovering ? Palette.accent.opacity(0.9) : Palette.accent
+        case .primary: hovering ? Palette.accentHover : Palette.accent
         case .secondary: hovering ? Palette.selected : Palette.raised
         case .ghost: hovering ? Palette.hover : .clear
         }
@@ -572,28 +457,41 @@ struct SegmentedPicker<Value: Hashable>: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(options, id: \.value) { option in
-                let on = option.value == selection
-                Button {
+                SegmentOption(title: option.title, on: option.value == selection) {
                     withAnimation(Motion.snap) { selection = option.value }
-                } label: {
-                    Text(option.title)
-                        .font(on ? Typeface.label : Typeface.meta)
-                        .foregroundStyle(on ? Palette.onAccent : Palette.inkSecondary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 24)
-                        .background(
-                            on ? Palette.accent : .clear, in: .rect(cornerRadius: Radius.thumbSmall, style: .continuous)
-                        )
-                        .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(option.title)
-                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(3)
         .background(Palette.raised, in: .rect(cornerRadius: Radius.row, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(Palette.line))
+    }
+}
+
+/// One option of a `SegmentedPicker`; the ones that are off take the card language's hover wash.
+private struct SegmentOption: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(on ? Typeface.label : Typeface.meta)
+                .foregroundStyle(on ? Palette.onAccent : hovering ? Palette.ink : Palette.inkSecondary)
+                .padding(.horizontal, 12)
+                .frame(height: Space.minTarget)
+                .background(
+                    on ? Palette.accent : hovering ? Palette.hover : .clear,
+                    in: .rect(cornerRadius: Radius.thumbSmall, style: .continuous)
+                )
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -702,13 +600,6 @@ struct ValueStepper: View {
 // MARK: Surfaces and headers
 
 extension View {
-    /// The content card of the window.
-    func surfaceCard() -> some View {
-        background(Palette.surface, in: .rect(cornerRadius: Radius.cell, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.cell, style: .continuous).strokeBorder(Palette.line))
-            .clipShape(.rect(cornerRadius: Radius.cell, style: .continuous))
-    }
-
     /// A card or cell sitting on the surface.
     func raisedCard(radius: CGFloat = Radius.card) -> some View {
         background(Palette.raised, in: .rect(cornerRadius: radius, style: .continuous))
@@ -760,7 +651,9 @@ struct SearchTerm: View {
                     .font(Typeface.mono)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.controlBorder))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radius.small, style: .continuous).strokeBorder(
+                            Palette.controlBorder))
             }
             .foregroundStyle(Palette.inkTertiary)
             .padding(.leading, 12)

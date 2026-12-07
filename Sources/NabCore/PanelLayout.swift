@@ -38,6 +38,26 @@ public struct PanelGeometry: Sendable, Equatable {
     }
 }
 
+/// The number or duration badge on a thumbnail (U-34): the badge and its gap to the corner shrink with the picture,
+/// so on a 72 pt thumbnail it no longer covers a large part of it.
+public struct ThumbBadge: Sendable, Equatable {
+    /// Thumbnails narrower than this draw the compact badge.
+    public static let compactBelow: Double = 112
+
+    /// The gap between the badge and the corner.
+    public var inset: Double
+    public var horizontal: Double
+    public var vertical: Double
+    /// Whether the badge uses the small figure font.
+    public var compact: Bool
+
+    public static func metrics(forWidth width: Double) -> ThumbBadge {
+        width < compactBelow
+            ? ThumbBadge(inset: 4, horizontal: 3, vertical: 1, compact: true)
+            : ThumbBadge(inset: 8, horizontal: 6, vertical: 2, compact: false)
+    }
+}
+
 /// What the menu bar panel lists and how tall it is (T3.2, T5.3).
 public enum PanelLayout {
     /// The Answers cell shows this many chats at most.

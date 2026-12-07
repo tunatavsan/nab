@@ -18,6 +18,8 @@ struct TranscriptDrawer: View {
     /// A copy found a saved file gone.
     @State private var blocked = false
     @FocusState private var finding: Bool
+    /// The hit the arrows and Return stand on.
+    @State private var current: Int?
 
     var body: some View {
         let capture = entry.capture
@@ -29,7 +31,7 @@ struct TranscriptDrawer: View {
                 MediaGallery(entry: entry, center: model.center, inset: Space.l)
                 if blocked { MissingNote { model.center.retry(entry.id) }.padding(.bottom, Space.s) }
             } else {
-                findField
+                findField(paragraphs)
                 if paragraphs.isEmpty {
                     Text(entry.phase == .fetching ? "Fetching…" : "This item has no captions.")
                         .font(Typeface.meta)
@@ -66,7 +68,13 @@ struct TranscriptDrawer: View {
             TranscriptSearch(paragraphs: paragraphs, query: query)
         }.value
         guard !Task.isCancelled else { return }
+        let typed = search.query != found.query
         search = found
+        if typed {
+            current = found.index(after: nil)
+        } else if let held = current, held >= found.matches.count {
+            current = nil
+        }
     }
 
     // MARK: Header and find
@@ -89,7 +97,7 @@ struct TranscriptDrawer: View {
                     .font(Typeface.iconSmall)
                     .foregroundStyle(Palette.inkSecondary)
                     .frame(width: 26, height: 26)
-                    .background(Palette.control, in: .rect(cornerRadius: 8, style: .continuous))
+                    .background(Palette.control, in: .rect(cornerRadius: Radius.listRow, style: .continuous))
                     .contentShape(.rect)
             }
             .buttonStyle(PressableStyle())
@@ -113,30 +121,14 @@ struct TranscriptDrawer: View {
         entry.capture?.transcript.map { $0.languageName ?? $0.languageCode }
     }
 
-    private var findField: some View {
-        HStack(spacing: Space.s) {
-            Image(systemName: "magnifyingglass").font(Typeface.iconSmall).foregroundStyle(Palette.inkTertiary)
-            TextField("Find in transcript", text: $query)
-                .textFieldStyle(.plain)
-                .font(Typeface.meta)
-                .foregroundStyle(Palette.ink)
-                .focused($finding)
-                .accessibilityLabel("Find in transcript")
-            if search.isActive {
-                Text(search.matches.isEmpty ? "No matches" : "\(search.matches.count)")
-                    .font(Typeface.meta)
-                    .foregroundStyle(Palette.inkTertiary)
-            }
+    private func findField(_ paragraphs: [Paragraph]) -> some View {
+        TranscriptFindField(query: $query, focus: $finding, search: search, current: current) { forward in
+            guard search.isActive else { return }
+            current = forward ? search.index(after: current) : search.index(before: current)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(Palette.raised, in: .rect(cornerRadius: 9, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(finding ? Palette.accent : Palette.line, lineWidth: finding ? 1.5 : 1)
-        )
         .padding(.horizontal, 14)
         .padding(.bottom, Space.s)
+        .onChange(of: model.findRequest) { finding = true }
     }
 
     // MARK: Passages
@@ -163,9 +155,9 @@ struct TranscriptDrawer: View {
                 try? await Task.sleep(for: .milliseconds(80))
                 withAnimation(Motion.settle) { proxy.scrollTo(paragraphs[lit].start, anchor: .center) }
             }
-            .onChange(of: search.query) {
-                guard let first = search.matches.first else { return }
-                withAnimation(Motion.settle) { proxy.scrollTo(paragraphs[first.paragraph].start, anchor: .center) }
+            .onChange(of: current) {
+                guard let current, let hit = search.match(at: current, paragraphCount: paragraphs.count) else { return }
+                withAnimation(Motion.settle) { proxy.scrollTo(paragraphs[hit.paragraph].start, anchor: .center) }
             }
         }
     }

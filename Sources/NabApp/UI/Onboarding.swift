@@ -68,7 +68,7 @@ struct OnboardingView: View {
                     .font(Typeface.meta).foregroundStyle(Palette.inkSecondary)
             }
             .padding(.horizontal, Space.l).frame(height: 40)
-            .background(Palette.raised.opacity(0.7), in: .capsule)
+            .background(Palette.raisedSoft, in: .capsule)
             .overlay(Capsule().strokeBorder(Palette.line))
         }
     }

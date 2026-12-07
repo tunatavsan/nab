@@ -16,6 +16,7 @@ struct MediaGallery: View {
                 ForEach(Array((entry.capture?.media ?? []).enumerated()), id: \.offset) { index, item in
                     MediaTile(
                         item: item, progress: center.savingProgress[entry.id],
+                        entrySaving: entry.phase == .fetching || entry.phase == .saving,
                         saveAgain: { center.retry(entry.id) }
                     )
                     .id(index)
@@ -34,6 +35,8 @@ struct MediaGallery: View {
 private struct MediaTile: View {
     let item: Media
     let progress: Double?
+    /// The record's files are still being written.
+    let entrySaving: Bool
     let saveAgain: () -> Void
 
     private enum Loaded {
@@ -58,7 +61,8 @@ private struct MediaTile: View {
             switch loaded {
             case .waiting:
                 Palette.well.overlay {
-                    if item.savedPath == nil {
+                    switch MediaTileRule.stand(hasFile: item.savedPath != nil, entrySaving: entrySaving) {
+                    case .saving:
                         VStack(spacing: Space.s) {
                             ProgressView(value: progress).controlSize(.small).frame(maxWidth: 160)
                             if let progress {
@@ -67,6 +71,10 @@ private struct MediaTile: View {
                                     .foregroundStyle(Palette.inkSecondary)
                             }
                         }
+                    case .unsaved:
+                        MissingNote(message: MediaTileRule.unsavedMessage, onSaveAgain: saveAgain).padding(Space.m)
+                    case .file:
+                        EmptyView()
                     }
                 }
             case .image(let image):
@@ -75,7 +83,9 @@ private struct MediaTile: View {
             case .clip(let player):
                 ClipPlayer(player: player)
             case .missing:
-                Palette.well.overlay { MissingNote(onSaveAgain: saveAgain).padding(Space.m) }
+                Palette.well.overlay {
+                    MissingNote(message: MediaTileRule.missingMessage, onSaveAgain: saveAgain).padding(Space.m)
+                }
             }
         }
         .aspectRatio(ratio, contentMode: .fit)
@@ -109,13 +119,14 @@ private struct MediaTile: View {
     }
 }
 
-/// "File moved or deleted · Save again": shown where a file is wanted and gone.
+/// "File moved or deleted · Save again" (or "Couldn't save · Save again"): shown where a file is wanted and gone.
 struct MissingNote: View {
+    var message = MediaTileRule.missingMessage
     let onSaveAgain: () -> Void
 
     var body: some View {
         HStack(spacing: Space.s) {
-            Text("File moved or deleted ·").font(Typeface.meta).foregroundStyle(Palette.inkSecondary)
+            Text(message).font(Typeface.meta).foregroundStyle(Palette.inkSecondary)
             NabButton("Save again", kind: .ghost, action: onSaveAgain)
         }
         .accessibilityElement(children: .contain)

@@ -233,6 +233,15 @@ struct MediaTests {
         #expect(registry.names == ["Pins"])
         #expect(registry.name(for: SourceKind(rawValue: "gone")) == "Gone")
     }
+
+    @Test func aTileWithoutAFileOffersSaveAgainOnlyWhenNothingIsWritingIt() {
+        #expect(MediaTileRule.stand(hasFile: false, entrySaving: true) == .saving)
+        #expect(MediaTileRule.stand(hasFile: false, entrySaving: false) == .unsaved)
+        #expect(MediaTileRule.stand(hasFile: true, entrySaving: false) == .file)
+        #expect(MediaTileRule.stand(hasFile: true, entrySaving: true) == .file)
+        #expect(MediaTileRule.unsavedMessage == "Couldn't save ·")
+        #expect(MediaTileRule.missingMessage != MediaTileRule.unsavedMessage)
+    }
 }
 
 extension CopyPayload {
@@ -240,4 +249,5 @@ extension CopyPayload {
         if case .files(let files) = self { return files }
         return nil
     }
+
 }

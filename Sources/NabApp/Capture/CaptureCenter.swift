@@ -469,7 +469,7 @@ final class CaptureCenter {
     /// Where a copy goes: "~13k tokens · paste into any AI" for a context pack, Finder or a chat for files.
     private static func pasteHint(_ payload: CopyPayload) -> String {
         switch payload {
-        case .text(let text): "~\(thousands(ContextPack.estimatedTokens(text)))k tokens · paste into any AI"
+        case .text(let text): "\(RackText.tokens(ContextPack.estimatedTokens(text))) · paste into any AI"
         case .files: "Paste into Finder, Preview or a chat"
         }
     }
@@ -489,11 +489,6 @@ final class CaptureCenter {
         persistSession()
     }
 
-    private static func thousands(_ tokens: Int) -> String {
-        let k = Double(tokens) / 1000
-        return k < 10 ? k.formatted(.number.precision(.fractionLength(1))) : Int(k.rounded()).formatted()
-    }
-
     /// Copies a fresh capture when the user asked for it and nothing was copied since nabbing but Nab's own
     /// automatic copy (`ClipboardClaim`): an item read as text as its context, photos and clips as their files once
     /// they are saved.
@@ -508,7 +503,7 @@ final class CaptureCenter {
             let detail =
                 switch payload {
                 case .text(let text):
-                    "Copied · ~\(Self.thousands(ContextPack.estimatedTokens(text)))k tokens · ⌘V into any AI"
+                    "Copied · \(RackText.tokens(ContextPack.estimatedTokens(text))) · ⌘V into any AI"
                 case .files: "\(RackText.copied(Tally(captures: [capture]))) · ⌘V into Finder or a chat"
                 }
             show(.init(tone: .done, title: entry.title, detail: detail, thumbnail: entry.thumbnailURL))

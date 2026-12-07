@@ -35,6 +35,8 @@ enum Palette {
     static let raised = dynamic(
         dark: GroundRecipe.dark.cell, light: GroundRecipe.light.cell, darkAlpha: GroundRecipe.dark.cellAlpha,
         lightAlpha: GroundRecipe.light.cellAlpha)
+    /// A cell that explains rather than acts (the welcome cards, the menu bar hint): a little lighter than `raised`.
+    static let raisedSoft = raised.opacity(0.7)
     /// Hairlines and card borders.
     static let line = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.07, lightAlpha: 0.08)
     /// Selected card border and the rim of floating layers.
@@ -58,6 +60,8 @@ enum Palette {
     static let well = dynamic(dark: 0x0A0B0D, light: 0x222529)
     /// Lime fills: the primary action, the live dot, the current selection.
     static let accent = dynamic(dark: 0xC6F06A, light: 0xC6F06A)
+    /// A lime button under the pointer.
+    static let accentHover = accent.opacity(0.9)
     /// Text or glyphs on a lime fill.
     static let onAccent = dynamic(dark: 0x0F1115, light: 0x0F1115)
     /// Lime as text or a line on a neutral surface.
@@ -69,6 +73,15 @@ enum Palette {
     /// Over a thumbnail while it loads or has failed, and the ink drawn on it.
     static let scrim = Color.black.opacity(0.45)
     static let scrimStrong = Color.black.opacity(0.55)
+    /// Behind a number or a duration drawn on a thumbnail.
+    static let scrimBadge = Color.black.opacity(0.62)
+    /// Shadows under floating cards: the composer, the search palette.
+    static let shadowSoft = Color.black.opacity(0.28)
+    static let shadowDeep = Color.black.opacity(0.4)
+    /// The title of a search result: a step below full ink so the matched letters stand out.
+    static let inkRow = ink.opacity(0.85)
+    /// Behind the search palette: the window dimmed with the ground's own dark.
+    static let paletteScrim = Color(red: 8 / 255, green: 9 / 255, blue: 12 / 255).opacity(0.55)
     static let onScrim = Color.white
     static let ok = dynamic(dark: 0x62B48C, light: 0x236A4B)
     /// Failures shown inline.
@@ -84,6 +97,8 @@ enum Palette {
     /// Template images use only alpha, so the ink color is ignored.
     static let nsTemplateInk = NSColor.black
     static let nsAccent = NSColor(srgbRed: 0xC6 / 255, green: 0xF0 / 255, blue: 0x6A / 255, alpha: 1)
+    /// `accentInk` in light appearance, for the menu bar mark drawn by hand.
+    static let nsAccentInk = NSColor(srgbRed: 0x4B / 255, green: 0x7A / 255, blue: 0x0E / 255, alpha: 1)
     static let nsOK = NSColor(srgbRed: 0x62 / 255, green: 0xB4 / 255, blue: 0x8C / 255, alpha: 1)
 
     private static func dynamic(dark: UInt32, light: UInt32, darkAlpha: CGFloat = 1, lightAlpha: CGFloat = 1) -> Color {
@@ -130,6 +145,8 @@ enum Typeface {
     static let mono = Font.system(size: 12, design: .monospaced).monospacedDigit()
     /// Timecode chips and keycaps inside buttons.
     static let chip = Font.system(size: 11.5, weight: .semibold, design: .monospaced).monospacedDigit()
+    /// The number or duration on a small thumbnail.
+    static let monoSmall = Font.system(size: 10, weight: .medium, design: .monospaced).monospacedDigit()
     /// Commands and prompts being edited.
     static let code = Font.system(size: 12, design: .monospaced)
     /// Symbols. Sizes follow where the symbol sits, not the text beside it.
@@ -143,6 +160,11 @@ enum Typeface {
     static let iconBadge = Font.system(size: 12, weight: .bold)
     static let iconSmall = Font.system(size: 10, weight: .bold)
     static let iconMicro = Font.system(size: 9, weight: .bold)
+    /// The magnifier of the search palette, and the icon in a result row's box.
+    static let iconPalette = Font.system(size: 16, weight: .medium)
+    static let iconRow = Font.system(size: 12, weight: .semibold)
+    /// What is typed into the search palette.
+    static var paletteInput: Font { DMSans.font(18) }
     static let iconSend = Font.system(size: 13, weight: .bold)
 
 }
@@ -155,6 +177,8 @@ enum Space {
     static let l: CGFloat = 16
     static let xl: CGFloat = 24
     static let xxl: CGFloat = 32
+    /// The smallest side of anything that can be pressed.
+    static let minTarget: CGFloat = 24
     static let readingWidth: CGFloat = 660
     static let chatWidth: CGFloat = 640
     static let drawerWidth: CGFloat = 392
@@ -174,6 +198,16 @@ enum Radius {
     /// Buttons, rows and fields.
     static let row: CGFloat = 10
     static let chip: CGFloat = 6
+    /// Small controls drawn inside a field or button: the key hint (⌘K), an icon button in a find field.
+    static let small: CGFloat = 5
+    /// A line of a list under the buttons.
+    static let listRow: CGFloat = 8
+    /// The find field of a page or a drawer.
+    static let find: CGFloat = 9
+    /// A row card that holds a thumbnail: a source in a chat, a result of the search palette.
+    static let rowCard: CGFloat = 12
+    /// The search palette's card.
+    static let palette: CGFloat = 22
     /// Chat message bubbles.
     static let bubble: CGFloat = 16
     /// The chat composer.

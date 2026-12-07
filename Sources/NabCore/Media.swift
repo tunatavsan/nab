@@ -258,3 +258,21 @@ extension URLSession {
         return URLSession(configuration: config)
     }()
 }
+
+/// What a photo or clip's place on its page shows when it has no file to draw (U-23).
+public enum MediaTileRule: Equatable, Sendable {
+    /// Its file is being written: progress.
+    case saving
+    /// No file and nothing writing one: it will not arrive by itself, so the tile offers "Save again".
+    case unsaved
+    /// There is a file (it may still be loading or turn out to be gone).
+    case file
+
+    public static func stand(hasFile: Bool, entrySaving: Bool) -> MediaTileRule {
+        hasFile ? .file : (entrySaving ? .saving : .unsaved)
+    }
+
+    /// Where an item is wanted and gone, said before "Save again".
+    public static let unsavedMessage = "Couldn't save ·"
+    public static let missingMessage = "File moved or deleted ·"
+}

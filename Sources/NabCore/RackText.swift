@@ -61,6 +61,13 @@ public enum RackText {
         "Nab reads \(list(names)) links."
     }
 
+    /// What pressing a card does, said as the action (VoiceOver reads this, not the card's text).
+    public static func openLabel(title: String) -> String { "Open \(title) in the library" }
+
+    public static func dismissLabel(title: String) -> String { "Dismiss \(title)" }
+
+    public static func sessionLabel(_ tally: Tally) -> String { "Open the session, \(count(tally))" }
+
     /// "a", "a and b", "a, b and c" (or "a or b").
     public static func list(_ items: [String], _ conjunction: String = "and") -> String {
         guard items.count > 1 else { return items.first ?? "" }
@@ -69,17 +76,15 @@ public enum RackText {
 
     private static func noun(_ n: Int, _ word: String) -> String? { n > 0 ? "\(n) \(word)\(n == 1 ? "" : "s")" : nil }
 
-    /// About one token per four characters, the same rule the context pack uses.
-    public static func estimatedTokens(characters: Int) -> Int { characters / 4 }
-
-    /// "~13k tokens", "~1.2k tokens" or "~800 tokens".
+    /// The one way a token estimate (`ContextPack.estimatedTokens`) is printed: "~13k tokens", "~1.2k tokens" or
+    /// "~800 tokens". Always English digits, so the same count reads the same on every page.
     public static func tokens(_ count: Int) -> String {
-        guard count >= 1000 else { return "~\(count) tokens" }
-        let thousands = Double(count) / 1000
+        guard count >= 1000 else { return "~\(max(count, 0)) tokens" }
+        let tenths = (Double(count) / 100).rounded() / 10
         let text =
-            thousands < 10
-            ? thousands.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "en_US")))
-            : Int(thousands.rounded()).formatted(.number.locale(Locale(identifier: "en_US")))
+            tenths < 10
+            ? tenths.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "en_US")))
+            : Int(tenths.rounded()).formatted(.number.locale(Locale(identifier: "en_US")))
         return "~\(text)k tokens"
     }
 

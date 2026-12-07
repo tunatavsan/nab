@@ -105,7 +105,7 @@ struct FirstRunView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 100, alignment: .topLeading)
         .padding(Space.l)
-        .background(Palette.raised.opacity(0.7), in: .rect(cornerRadius: Radius.welcome, style: .continuous))
+        .background(Palette.raisedSoft, in: .rect(cornerRadius: Radius.welcome, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.welcome, style: .continuous).strokeBorder(Palette.line))
         .accessibilityElement(children: .combine)
     }

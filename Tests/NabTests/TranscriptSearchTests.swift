@@ -83,4 +83,17 @@ struct TranscriptSearchTests {
         #expect(TranscriptSearch.chapterIndex(at: 3, in: [Chapter(start: 30, title: "x")]) == nil)
         #expect(TranscriptSearch.chapterIndex(at: 3, in: []) == nil)
     }
+
+    @Test func theCounterSaysWhereTheFieldStands() {
+        let none = TranscriptSearch(paragraphs: paragraphs, query: "zzz")
+        #expect(none.counterText(current: nil) == "No matches")
+        let hits = TranscriptSearch(paragraphs: paragraphs, query: "path")
+        let total = hits.matches.count
+        #expect(total > 1)
+        #expect(hits.counterText(current: nil) == "\(total)")
+        #expect(hits.counterText(current: 0) == "1 of \(total)")
+        #expect(hits.counterText(current: total - 1) == "\(total) of \(total)")
+        // A stale position falls back to the plain count.
+        #expect(hits.counterText(current: total) == "\(total)")
+    }
 }

@@ -468,13 +468,13 @@ private struct SourceCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 on ? Palette.selected : (hovering ? Palette.hover : Palette.raised),
-                in: .rect(cornerRadius: 12, style: .continuous)
+                in: .rect(cornerRadius: Radius.rowCard, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(
+                RoundedRectangle(cornerRadius: Radius.rowCard, style: .continuous).strokeBorder(
                     on ? Palette.accentInk : Palette.line)
             )
-            .contentShape(.rect(cornerRadius: 12, style: .continuous))
+            .contentShape(.rect(cornerRadius: Radius.rowCard, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.98))
         .onHover { over in withAnimation(Motion.snap) { hovering = over } }

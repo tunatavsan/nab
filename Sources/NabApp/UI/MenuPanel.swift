@@ -306,7 +306,7 @@ final class StatusController {
     /// The lime for the menu bar, resolved when drawing: the dark-bar lime on dark, the darker lime-ink on
     /// light, so the mark stays readable on either.
     private static func markLime(dark: Bool) -> NSColor {
-        dark ? Palette.nsAccent : NSColor(srgbRed: 0x4B / 255, green: 0x7A / 255, blue: 0x0E / 255, alpha: 1)
+        dark ? Palette.nsAccent : Palette.nsAccentInk
     }
 
     /// The icon, with the session's video count drawn to its right when there is one. Colored, it is not a
@@ -540,21 +540,25 @@ private struct MenuPanelView: View {
         return HStack(spacing: PanelMetrics.gap) {
             if tray.isEmpty {
                 // Nothing in the session: the two ways to start one take the place of the session's actions.
-                ActionTile(label: "Nab the tab in front", combo: key(.nab), primary: true, action: actions.nabFrontTab)
-                ActionTile(label: "Paste links", action: actions.pasteLinks)
+                NabButton(
+                    "Nab the tab in front", combo: key(.nab), kind: .primary, size: .tile, action: actions.nabFrontTab)
+                NabButton("Paste links", size: .tile, action: actions.pasteLinks)
             } else {
-                ActionTile(label: "Copy all", combo: key(.copySession), enabled: ready, action: actions.copyAll)
+                NabButton("Copy all", combo: key(.copySession), size: .tile, action: actions.copyAll)
+                    .disabled(!ready)
                 if assistant.needsProviderChoice {
                     // No AI to ask yet: the same button opens the chooser.
-                    ActionTile(label: "Set up AI", combo: key(.summarize), primary: true, enabled: ready) {
+                    NabButton("Set up AI", combo: key(.summarize), kind: .primary, size: .tile) {
                         actions.summarize(center.sessionSummaryIDs())
                     }
+                    .disabled(!ready)
                 } else {
-                    ActionTile(label: "Ask AI", combo: key(.summarize), primary: true, enabled: ready) {
+                    NabButton("Ask AI", combo: key(.summarize), kind: .primary, size: .tile) {
                         actions.ask(center.sessionSummaryIDs())
                     }
+                    .disabled(!ready)
                 }
-                ActionTile(label: "End session", combo: key(.newSession), action: actions.newSession)
+                NabButton("End session", combo: key(.newSession), size: .tile, action: actions.newSession)
             }
         }
     }
@@ -882,44 +886,6 @@ struct LimeSpinner: View {
     }
 }
 
-/// One of the three equal buttons under the session: a label over its shortcut.
-private struct ActionTile: View {
-    let label: String
-    var combo: KeyCombo?
-    var primary = false
-    var enabled = true
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Text(label).font(Typeface.button)
-                KeyCaps(combo, surface: primary ? .accent : .neutral)
-            }
-            .foregroundStyle(primary ? Palette.onAccent : Palette.ink)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(fill, in: .rect(cornerRadius: Radius.row, style: .continuous))
-            .overlay {
-                if !primary {
-                    RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(Palette.line)
-                }
-            }
-            .contentShape(.rect(cornerRadius: Radius.row, style: .continuous))
-        }
-        .buttonStyle(PressableStyle(scale: 0.97))
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.45)
-        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
-        .accessibilityLabel(label)
-    }
-
-    private var fill: Color {
-        if primary { return hovering ? Palette.accent.opacity(0.9) : Palette.accent }
-        return hovering ? Palette.selected : Palette.raised
-    }
-}
-
 /// A line of the list under the buttons: label, optional shortcut or chevron, hover fill.
 private struct MenuRow: View {
     let label: String
@@ -941,7 +907,10 @@ private struct MenuRow: View {
             }
             .padding(.horizontal, 10)
             .frame(height: PanelMetrics.menuRowHeight)
-            .background(hovering && enabled ? Palette.hover : .clear, in: .rect(cornerRadius: 8, style: .continuous))
+            .background(
+                hovering && enabled ? Palette.hover : .clear,
+                in: .rect(cornerRadius: Radius.listRow, style: .continuous)
+            )
             .contentShape(.rect)
         }
         .buttonStyle(PressableStyle(scale: 0.99))
@@ -955,9 +924,8 @@ extension Entry {
     /// "Turkish · ~13k tokens": the line under a finished video in the panel and the rack.
     var detailLine: String {
         guard let capture else { return "" }
-        let characters = capture.transcript?.segments.reduce(0) { $0 + $1.text.utf8.count + 1 }
         return RackText.detail(
             language: capture.transcript?.languageName,
-            tokens: characters.map { RackText.estimatedTokens(characters: $0) })
+            tokens: capture.transcript == nil ? nil : TokenEstimates.shared.tokens(for: capture))
     }
 }

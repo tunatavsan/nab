@@ -80,6 +80,13 @@ public struct TranscriptSearch: Sendable {
 
     public func count(inChapter chapter: Int) -> Int { perChapter[chapter] ?? 0 }
 
+    /// What the find field says about the hits: "No matches", "12" before one is chosen, "3 of 12" once one is.
+    public func counterText(current: Int?) -> String {
+        guard !matches.isEmpty else { return "No matches" }
+        guard let current, matches.indices.contains(current) else { return "\(matches.count)" }
+        return "\(current + 1) of \(matches.count)"
+    }
+
     /// The hit after `current` (the first when nothing is current), wrapping at the end. Nil without hits.
     public func index(after current: Int?) -> Int? {
         guard !matches.isEmpty else { return nil }
