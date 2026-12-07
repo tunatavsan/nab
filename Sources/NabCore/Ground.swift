@@ -48,23 +48,39 @@ public struct RGB: Equatable, Sendable {
     }
 }
 
-/// What the grounds of the floating layers and the library window are made of (T7): an opaque-ish veil under the
-/// glass and a tint over it, so the ground reads the same on a white and on a black background. The app's
-/// `Palette` takes its numbers from here; the estimate blends in sRGB and ignores the glass's own lensing, so the
-/// measurement of the real surfaces still decides.
+/// What the grounds of the floating layers and the library window are made of (T7): glass with an underlay under it
+/// and a tint in it, then a flat veil over the glass, under the content. The app's `Palette` takes its numbers from
+/// here.
+///
+/// The glass lays a light film of its own over whatever sits under it, so the underlay cannot darken the ground:
+/// with the window's ground opaque the dark library still measured L* 24 on a white desktop. The glass's output is
+/// therefore taken from that measurement (`glassOnWhite`, `glassOnBlack`) and only the veil over it is computed, as
+/// a plain blend.
 public struct GroundRecipe: Sendable {
-    public let veil: UInt32
-    public let veilAlpha: Double
+    public let underlay: UInt32
+    public let underlayAlpha: Double
     public let tint: UInt32
     public let tintAlpha: Double
+    /// Over the glass and under the content; the cells sit on it.
+    public let veil: UInt32
+    public let veilAlpha: Double
+    /// The gray the glass gave (sRGB value) with a white and with a black desktop behind the window.
+    public let glassOnWhite: Double
+    public let glassOnBlack: Double
     /// The wash of a cell on the ground (`Palette.raised`).
     public let cell: UInt32
     public let cellAlpha: Double
 
-    /// The ground as it looks with `background` behind the window.
+    /// The glass with `background` behind the window: between the two measured ends it is taken as linear in the
+    /// background, as a blend is.
+    public func glass(over background: RGB) -> RGB {
+        func channel(_ value: Double) -> Double { glassOnBlack + (glassOnWhite - glassOnBlack) * value / 255 }
+        return RGB(channel(background.r), channel(background.g), channel(background.b))
+    }
+
+    /// The ground as it looks with `background` behind the window: the veil over the glass.
     public func ground(over background: RGB) -> RGB {
-        let veiled = RGB(hex: veil).over(background, alpha: veilAlpha)
-        return RGB(hex: tint).over(veiled, alpha: tintAlpha)
+        RGB(hex: veil).over(glass(over: background), alpha: veilAlpha)
     }
 
     /// A cell on that ground.
@@ -72,8 +88,12 @@ public struct GroundRecipe: Sendable {
         RGB(hex: cell).over(ground(over: background), alpha: cellAlpha)
     }
 
+    /// Glass measured at L* 24.5 on white and 12.2 on black; the veil brings it to about 13.7 and 9.1.
     public static let dark = GroundRecipe(
-        veil: 0x1C1E22, veilAlpha: 0.95, tint: 0x000000, tintAlpha: 0.10, cell: 0xFFFFFF, cellAlpha: 0.045)
+        underlay: 0x1C1E22, underlayAlpha: 0.95, tint: 0x000000, tintAlpha: 0.10, veil: 0x141619, veilAlpha: 0.65,
+        glassOnWhite: 58, glassOnBlack: 32, cell: 0xFFFFFF, cellAlpha: 0.045)
+    /// Glass measured at L* 94.5 on white and 98.0 on black, already on target: no veil.
     public static let light = GroundRecipe(
-        veil: 0xECEEF1, veilAlpha: 0.93, tint: 0xFFFFFF, tintAlpha: 0.25, cell: 0x14181E, cellAlpha: 0.06)
+        underlay: 0xECEEF1, underlayAlpha: 0.93, tint: 0xFFFFFF, tintAlpha: 0.25, veil: 0x000000, veilAlpha: 0,
+        glassOnWhite: 239, glassOnBlack: 249, cell: 0x14181E, cellAlpha: 0.06)
 }

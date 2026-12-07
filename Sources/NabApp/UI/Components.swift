@@ -18,8 +18,8 @@ extension View {
     }
 
     /// The one ground of every layer (panel, Ask window, library window, search palette): Liquid Glass tinted with
-    /// `Palette.groundTint` over a veil, so it is the same depth on any background. With Reduce Transparency on the
-    /// veil is not drawn and the system's own fallback stays as it was.
+    /// `Palette.groundTint` over an underlay, and `Palette.groundVeil` over the glass, under the content and its cells.
+    /// With Reduce Transparency on neither is drawn and the system's own fallback stays as it was.
     func groundGlass(in shape: some InsettableShape, rim: Bool = false) -> some View {
         modifier(GroundGlass(shape: shape, rim: rim))
     }
@@ -48,8 +48,10 @@ private struct GroundGlass<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .glassEffect(.regular.tint(Palette.groundTint), in: shape)
+            // Content drawn behind the view a glass effect is applied to sits on the glass, so the veil goes here.
             .background { if !transparency.isOn { shape.fill(Palette.groundVeil) } }
+            .glassEffect(.regular.tint(Palette.groundTint), in: shape)
+            .background { if !transparency.isOn { shape.fill(Palette.groundUnderlay) } }
             .overlay { if rim { shape.strokeBorder(Palette.rim, lineWidth: 1) } }
     }
 }

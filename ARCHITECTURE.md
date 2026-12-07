@@ -163,8 +163,10 @@ at first, its frame remembered), with the thread list in a sidebar beside the op
 motion come from `Sources/NabApp/Design`: `Tokens.swift` (palette, type, radii, metrics), `Motion.swift`, `Fonts.swift`,
 `Reveal.swift`, `FrameProbe.swift`, `HintRow.swift` and `ChipStyle.swift`. Views define no color, font or animation of
 their own, and keep only one-off layout numbers. Every surface (the panel, the ask window, the library, the palette)
-sits on one ground: glass tinted from `Palette.groundTint` over a near-opaque veil, with numbers from `GroundRecipe`
-(`NabCore`, tested for how dark and how bright it gets over white and black), so it keeps its colour over any desktop.
+sits on one ground: glass tinted from `Palette.groundTint` over a near-opaque underlay, and in dark mode a flat veil
+(`Palette.groundVeil`) over the glass, under the content. The glass lays a light film of its own over what is under
+it, so only the veil on top darkens the ground. `GroundRecipe` (`NabCore`) holds the numbers: the glass's output as
+measured over white and black, and the veil blended over it, tested for how dark and how bright the ground gets.
 Reduce Transparency is read in one place (`ReducedTransparency`). Animations that loop or bounce stand still when Reduce
 Motion is on.
 

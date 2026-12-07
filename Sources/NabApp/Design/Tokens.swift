@@ -22,7 +22,13 @@ enum Palette {
     static let groundTint = dynamic(
         dark: GroundRecipe.dark.tint, light: GroundRecipe.light.tint, darkAlpha: GroundRecipe.dark.tintAlpha,
         lightAlpha: GroundRecipe.light.tintAlpha)
-    /// Under the glass of every ground: what makes the ground the same depth on a white and on a black background.
+    /// Under the glass of every ground.
+    static let groundUnderlay = dynamic(
+        dark: GroundRecipe.dark.underlay, light: GroundRecipe.light.underlay,
+        darkAlpha: GroundRecipe.dark.underlayAlpha,
+        lightAlpha: GroundRecipe.light.underlayAlpha)
+    /// Over the glass of every ground, under its content and cells: the glass lays a light film over what is under it,
+    /// so only a veil on top darkens the ground. Dark only; clear in light.
     static let groundVeil = dynamic(
         dark: GroundRecipe.dark.veil, light: GroundRecipe.light.veil, darkAlpha: GroundRecipe.dark.veilAlpha,
         lightAlpha: GroundRecipe.light.veilAlpha)

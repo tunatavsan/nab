@@ -82,7 +82,19 @@ import Testing
         let white = GroundRecipe.light.ground(over: .white).lightness
         let black = GroundRecipe.light.ground(over: .black).lightness
         #expect(black >= 90)
-        #expect((3...8).contains(white - black))
+        // Measured, the light glass is a little darker on white than on black; the gap is what counts.
+        #expect((3...8).contains(abs(white - black)))
+    }
+
+    @Test func onlyTheVeilOverTheGlassMakesTheDarkGroundDeep() {
+        // The glass alone, as measured: too light on white.
+        #expect(GroundRecipe.dark.glass(over: .white).lightness > 16)
+        // With the veil over it: about 13.7 on white, 9.1 on black.
+        #expect(abs(GroundRecipe.dark.ground(over: .white).lightness - 13.7) < 0.5)
+        #expect(abs(GroundRecipe.dark.ground(over: .black).lightness - 9.1) < 0.5)
+        // Light needs none: the ground is the glass.
+        #expect(GroundRecipe.light.veilAlpha == 0)
+        #expect(GroundRecipe.light.ground(over: .white) == GroundRecipe.light.glass(over: .white))
     }
 
     @Test func aCellStaysAStepOffTheGroundOnEitherBackground() {
