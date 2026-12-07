@@ -15,7 +15,7 @@
 	<key>LSUIElement</key><true/>
 	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 	<key>NSHighResolutionCapable</key><true/>
-	<key>NSAppleEventsUsageDescription</key><string>Nab reads the addresses of your browser tabs: the front tab when you press its shortcut, and all tabs to find a YouTube video you clicked a timecode for. In the matching YouTube tab it only changes the playback position. It never reads page contents.</string>
+	<key>NSAppleEventsUsageDescription</key><string>Nab reads the addresses of your browser tabs: the front tab when you press its shortcut, and all tabs to find a YouTube video's tab. In that tab it moves the video to a moment you clicked, and for a video YouTube gives only to a signed-in viewer it reads the video's details and captions. It reads no other page.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
