@@ -1,4 +1,5 @@
 import Foundation
+import NabAI
 import NabCore
 import Testing
 
@@ -48,5 +49,95 @@ struct ConversationTests {
         try await store.save(older)
         try await store.save(newer)
         #expect(await store.allConversations().map(\.id) == [newer.id, older.id])
+    }
+
+    // MARK: Stopped answers (A-10)
+
+    @Test func aStoppedAnswerRoundTripsBothWays() throws {
+        var answer = ChatMessage(role: .assistant, text: "half an ans")
+        answer.stopped = true
+        let data = try JSONEncoder().encode(answer)
+        #expect(try JSONDecoder().decode(ChatMessage.self, from: data).stopped == true)
+
+        // A file written before the field existed opens, and a finished answer does not write the key.
+        let finished = try JSONEncoder().encode(ChatMessage(role: .assistant, text: "done"))
+        #expect(!String(decoding: finished, as: UTF8.self).contains("stopped"))
+        #expect(try JSONDecoder().decode(ChatMessage.self, from: finished).stopped == nil)
+
+        // A version that does not know the field opens a file that has it.
+        struct OldMessage: Codable {
+            var id: UUID
+            var role: ChatMessage.Role
+            var text: String
+            var date: Date
+            var model: String?
+            var isSummaryRequest: Bool
+            var failed: Bool
+        }
+        #expect(try JSONDecoder().decode(OldMessage.self, from: data).text == "half an ans")
+    }
+
+    @Test func aSavedPartialAnswerIsMarkedStoppedAndTheFinishedOneIsNot() {
+        var chat = Conversation(entryIDs: ["a"])
+        let answer = ChatMessage(role: .assistant, text: "")
+        chat.messages = [ChatMessage(role: .user, text: "q"), answer]
+        let partial = chat.writing(answer: answer.id, text: "so far")
+        #expect(partial.messages.last?.text == "so far")
+        #expect(partial.messages.last?.stopped == true)
+        #expect(partial.messages.first?.stopped == nil)
+        #expect(chat.messages.last?.stopped == nil)
+    }
+
+    @Test func aStoppedAnswerWithNoTextIsNotSentBack() {
+        var chat = Conversation(entryIDs: ["a"])
+        let answer = ChatMessage(role: .assistant, text: "")
+        chat.messages = [ChatMessage(role: .user, text: "q"), answer]
+        #expect(chat.writing(answer: answer.id, text: "").sendable.isEmpty)
+        #expect(chat.writing(answer: answer.id, text: "some").sendable.count == 2)
+    }
+
+    // MARK: Fixed numbers (A-11)
+
+    private func capture(_ id: String) -> Capture {
+        Capture(
+            source: .youtube, sourceID: id, url: URL(string: "https://youtu.be/\(id)")!, title: "Talk \(id)")
+    }
+
+    @Test func aRecordThatCannotBeReadKeepsItsNumber() {
+        let ids = ["a", "b", "c"]
+        let numbered = PackNumbering.numbered(ids) { $0 == "b" ? nil : capture($0) }
+        #expect(numbered.map(\.number) == [1, 3])
+        let pack = ChatContext.pack(numbered.map { (number: $0.number, capture: $0.item) })
+        #expect(pack.contains("Index:\n1. Talk a\n3. Talk c\n"))
+        #expect(pack.contains("sources=\"2\""))
+    }
+
+    @Test func aNumberFollowsTheChatsOrderNotTheLibrarys() {
+        let ids = ["c", "a", "b"]
+        let first = PackNumbering.numbered(ids) { capture($0) }
+        // The library lists the records in another order later; the chat's numbers do not move.
+        let library = ["b", "c", "a"]
+        let again = PackNumbering.numbered(ids) { id in library.contains(id) ? capture(id) : nil }
+        #expect(first.map(\.number) == again.map(\.number))
+        #expect(first.map(\.item.sourceID) == ["c", "a", "b"])
+    }
+
+    @Test func aCitedNumberResolvesInTheSameOrder() {
+        let ids = ["a", "b", "c"]
+        func resolve(_ video: Int?) -> String? {
+            PackNumbering.entryID(forVideo: video, in: ids) { $0 != "b" }
+        }
+        #expect(resolve(nil) == "a")
+        #expect(resolve(3) == "c")
+        #expect(resolve(2) == nil)
+        #expect(resolve(4) == nil)
+        #expect(resolve(0) == nil)
+    }
+
+    @Test func aSingleVideoPacksWithoutAnIndexUnlessItsNumberIsNotOne() {
+        let one = ChatContext.pack([(number: 1, capture: capture("a"))])
+        #expect(!one.contains("Index:"))
+        let moved = ChatContext.pack([(number: 2, capture: capture("b"))])
+        #expect(moved.contains("Index:\n2. Talk b\n"))
     }
 }

@@ -16,6 +16,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openLibrary: { [weak self] ids in self?.libraryWindow().show(select: ids, chat: true) },
         openVideo: { [weak self] id, seconds in self?.libraryWindow().showVideo(id, at: seconds) })
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard assistant.hasPendingWork else { return .terminateNow }
+        #if DEBUG
+            if ProcessInfo.processInfo.environment["NAB_NO_QUIT_CONFIRM"] == "1" { return .terminateNow }
+        #endif
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "An answer is still being written. Quit anyway?"
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         if FrameProbe.enabled {

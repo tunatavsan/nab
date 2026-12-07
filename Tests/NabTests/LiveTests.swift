@@ -14,7 +14,7 @@ struct LiveTests {
         let capture = try await YouTubeSource().fetch(URL(string: "https://www.youtube.com/watch?v=8jPQjjsBbIc")!)
         let settings = AISettings()
         let client = AIClient(settings: settings, apiKey: nil)
-        let context = ChatContext.pack([capture])
+        let context = ChatContext.pack([(number: 1, capture: capture)])
 
         var turns = [ChatMessage(role: .user, text: settings.resolvedSummaryPrompt, isSummaryRequest: true)]
         let summary = try await collect(client.reply(context: context, turns: turns))

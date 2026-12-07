@@ -5,16 +5,24 @@ import Foundation
 /// answers can cite a moment.
 public enum ContextPack {
     public static func render(_ captures: [Capture], capturedAt: Date = .now) -> String {
+        render(
+            numbered: captures.enumerated().map { (number: $0.offset + 1, capture: $0.element) },
+            capturedAt: capturedAt)
+    }
+
+    /// The same pack with each video under the number it has in its chat. A video that cannot be read leaves its
+    /// number unused, so the others keep theirs; the index shows whenever a number is not simply 1.
+    public static func render(numbered captures: [(number: Int, capture: Capture)], capturedAt: Date = .now) -> String {
         var out = "<nab_context sources=\"\(captures.count)\" packed=\"\(isoDay(capturedAt))\">\n"
-        if captures.count > 1 {
+        if captures.count > 1 || captures.contains(where: { $0.number != 1 }) {
             out += "Index:\n"
-            for (i, c) in captures.enumerated() {
+            for (number, c) in captures {
                 out +=
-                    "\(i + 1). \(inert(c.title))\(c.author.map { " — \(inert($0))" } ?? "")\(c.duration.map { " (\(Timecode.string($0)))" } ?? "")\n"
+                    "\(number). \(inert(c.title))\(c.author.map { " — \(inert($0))" } ?? "")\(c.duration.map { " (\(Timecode.string($0)))" } ?? "")\n"
             }
             out += "\n"
         }
-        out += captures.map(source).joined(separator: "\n")
+        out += captures.map { source($0.capture) }.joined(separator: "\n")
         out += "</nab_context>\n"
         return out
     }

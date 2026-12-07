@@ -309,15 +309,17 @@ final class AskWindowController {
     func open(_ citation: Citation) {
         lastCitation = .now
         let ids = model.ids
+        // Resolved in the chat's own order, the order the pack was numbered in (A-11).
         let order = assistant.conversation(ids)?.entryIDs ?? ids
-        let videos = order.compactMap { center.entry($0) }.filter { $0.capture != nil }
-        let index = (citation.video ?? 1) - 1
-        guard videos.indices.contains(index) else { return }
+        guard
+            let id = PackNumbering.entryID(
+                forVideo: citation.video, in: order, readable: { [center] in center.entry($0)?.capture != nil })
+        else { return }
         if NSEvent.modifierFlags.contains(.command) {
-            openVideo(videos[index].id, citation.seconds)
+            openVideo(id, citation.seconds)
             close()
         } else {
-            PlaybackRouter.shared.play(entryID: videos[index].id, at: citation.seconds)
+            PlaybackRouter.shared.play(entryID: id, at: citation.seconds)
         }
     }
 

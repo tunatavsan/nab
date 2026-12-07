@@ -48,6 +48,10 @@ final class Assistant {
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var keyCache: [ProviderKind: String] = [:]
     private var keyRevision = 0
+    /// Chat writes, one after another, so a late partial save can never overwrite the finished chat.
+    @ObservationIgnored private var saves: Task<Void, Never>?
+    /// The most often a streaming answer is written to disk.
+    private static let saveInterval: Duration = .seconds(2)
     /// False while a debug fixture provides the provider: nothing the run changes is saved.
     @ObservationIgnored private var persistsSettings = true
 
@@ -68,6 +72,7 @@ final class Assistant {
             }
         #endif
         center.onRemove = { [weak self] ids in self?.entriesRemoved(ids) }
+        center.isAnswering = { [weak self] in self?.streaming.isEmpty == false }
         Self.main = self
         Task { [weak self, store = center.store] in
             let saved = await store.allConversations()
@@ -187,6 +192,8 @@ final class Assistant {
     func transcriptCount(_ entryIDs: [String]) -> Int {
         entryIDs.count { center.entry($0)?.capture?.transcript != nil }
     }
+    /// An answer is being written or a question is held: quitting now would lose it (A-10).
+    var hasPendingWork: Bool { !streaming.isEmpty || !waiting.isEmpty }
     func isWaiting(_ entryIDs: [String]) -> Bool { waiting[Conversation.id(for: entryIDs)] != nil }
 
     /// Loads a saved chat the first time its videos are shown.
@@ -254,7 +261,9 @@ final class Assistant {
         }
         reindex()
         let store = center.store
-        Task { [center] in
+        let previous = saves
+        saves = Task { [center] in
+            await previous?.value
             do {
                 for id in gone { try await store.deleteConversation(id) }
             } catch {
@@ -274,7 +283,9 @@ final class Assistant {
         byID[id] = Conversation(entryIDs: entryIDs)
         reindex()
         let store = center.store
-        Task { [center] in
+        let previous = saves
+        saves = Task { [center] in
+            await previous?.value
             do {
                 try await store.deleteConversation(id)
             } catch {
@@ -330,8 +341,15 @@ final class Assistant {
         byID[id] = conversation
         reindex()
         streaming.insert(id)
+        // The question is on disk at once; until the answer ends the saved answer reads as stopped (A-10).
+        save(conversation.writing(answer: answer.id, text: ""))
+        center.noteActivity()
 
-        let context = ChatContext.pack(captures)
+        // Numbered by the chat's own order, so a record that cannot be read leaves its number unused.
+        let context = ChatContext.pack(
+            PackNumbering.numbered(conversation.entryIDs) { self.center.entry($0)?.capture }.map {
+                (number: $0.number, capture: $0.item)
+            })
         tasks[id] = Task { [weak self] in
             // Answers keep streaming while Nab sits in the background.
             let activity = ProcessInfo.processInfo.beginActivity(
@@ -340,6 +358,7 @@ final class Assistant {
             var text = ""
             var failure: String?
             var lastShown = ContinuousClock.now
+            var lastSaved = ContinuousClock.now
             do {
                 for try await event in sending.reply(context: context, turns: turns) {
                     switch event {
@@ -351,6 +370,10 @@ final class Assistant {
                         if ContinuousClock.now - lastShown > .milliseconds(33) {
                             lastShown = .now
                             self?.update(id, answer.id) { $0.text = text }
+                        }
+                        if ContinuousClock.now - lastSaved >= Self.saveInterval {
+                            lastSaved = .now
+                            self?.savePartial(id, answer.id, text)
                         }
                     }
                 }
@@ -420,14 +443,26 @@ final class Assistant {
         conversation.updatedAt = .now
         byID[id] = conversation
         reindex()
+        save(conversation)
+    }
+
+    private func save(_ conversation: Conversation) {
         let store = center.store
-        Task { [center] in
+        let previous = saves
+        saves = Task { [center] in
+            await previous?.value
             do {
                 try await store.save(conversation)
             } catch {
                 center.report(error, while: "saving the chat")
             }
         }
+    }
+
+    /// The chat as it is now, with the answer so far marked stopped; the finished chat replaces it.
+    private func savePartial(_ id: String, _ answerID: UUID, _ text: String) {
+        guard let conversation = byID[id], streaming.contains(id) else { return }
+        save(conversation.writing(answer: answerID, text: text))
     }
 
     private func update(_ id: String, _ messageID: UUID, _ change: (inout ChatMessage) -> Void) {
@@ -446,6 +481,7 @@ final class Assistant {
         if !cancelled, !isShown(id) { unseen.insert(id) }
         streaming.remove(id)
         update(id, answerID) { message in
+            message.stopped = cancelled ? true : nil
             if let failure, !cancelled {
                 message.text = failure
                 message.failed = true
@@ -462,14 +498,8 @@ final class Assistant {
         conversation.updatedAt = .now
         byID[id] = conversation
         reindex()
-        let store = center.store
-        Task { [center] in
-            do {
-                try await store.save(conversation)
-            } catch {
-                center.report(error, while: "saving the chat")
-            }
-        }
+        save(conversation)
+        center.noteActivity()
 
         // A finished summary of one video also travels with it in copied context packs.
         if let entryID, failure == nil, !cancelled, !text.isEmpty,

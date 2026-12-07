@@ -13,6 +13,9 @@ public struct ChatMessage: Codable, Sendable, Hashable, Identifiable {
     public var isSummaryRequest: Bool
     /// An assistant turn that ended in an error; its text is the error.
     public var failed: Bool
+    /// An assistant turn that did not finish: stopped by the user, or cut off when Nab quit while it was written.
+    /// Optional and absent when false, so older files open and older versions open newer files (K6).
+    public var stopped: Bool?
 
     public init(role: Role, text: String, model: String? = nil, isSummaryRequest: Bool = false, failed: Bool = false) {
         id = UUID()
@@ -103,11 +106,24 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
             .map(\.id)
     }
 
+    /// What goes to disk while an answer is being written (A-10): this chat with the answer's text so far, marked
+    /// `stopped`, so a quit or crash leaves it as a stopped answer. The finished answer is saved without the mark.
+    public func writing(answer id: UUID, text: String) -> Conversation {
+        var copy = self
+        if let index = copy.messages.firstIndex(where: { $0.id == id }) {
+            copy.messages[index].text = text
+            copy.messages[index].stopped = true
+        }
+        copy.updatedAt = .now
+        return copy
+    }
+
     /// Turns that can be sent back to a model: failed answers and the question that caused them are dropped.
     public var sendable: [ChatMessage] {
         var result: [ChatMessage] = []
         for message in messages {
-            if message.failed {
+            // An answer cut off before any text arrived (saved at the question) is no answer to send back.
+            if message.failed || (message.stopped == true && message.text.isEmpty) {
                 if result.last?.role == .user { result.removeLast() }
                 continue
             }
@@ -161,5 +177,25 @@ extension LibraryStore {
 
     private func chatFile(_ id: String) -> URL {
         chatFolder.appending(path: Self.fileName(for: id))
+    }
+}
+
+/// How a chat's videos are numbered for the model and for the timecodes it cites (A-11). The number is the video's
+/// place in `Conversation.entryIDs`, so a record that cannot be read leaves a gap instead of renumbering the rest,
+/// and a later change of the library's order changes nothing.
+public enum PackNumbering {
+    /// The readable videos with their 1-based place in `entryIDs`.
+    public static func numbered<Item>(
+        _ entryIDs: [String], readable: (String) -> Item?
+    ) -> [(number: Int, item: Item)] {
+        entryIDs.enumerated().compactMap { offset, id in readable(id).map { (number: offset + 1, item: $0) } }
+    }
+
+    /// The record a cited video number names; nil when it is out of range or not readable. No number means the
+    /// first video.
+    public static func entryID(forVideo video: Int?, in entryIDs: [String], readable: (String) -> Bool) -> String? {
+        let index = (video ?? 1) - 1
+        guard entryIDs.indices.contains(index), readable(entryIDs[index]) else { return nil }
+        return entryIDs[index]
     }
 }

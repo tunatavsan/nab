@@ -51,6 +51,8 @@ final class CaptureCenter {
     /// True once the session was copied or summarized; the next nab starts a new one.
     private(set) var sessionConsumed = false
     private(set) var sessionLastActivity: Date?
+    /// Whether an answer is being written; the session stays open meanwhile. Set by the assistant.
+    @ObservationIgnored var isAnswering: () -> Bool = { false }
     /// Entries whose context the auto-copy already put on the clipboard.
     private(set) var copiedIDs: Set<String> = []
     /// Seconds without a nab after which the open session closes by itself; the "sessionIdleMinutes" setting.
@@ -419,13 +421,29 @@ final class CaptureCenter {
         }
     }
 
+    /// A question went out or an answer ended: the open session is still in use, so its idle count starts over.
+    func noteActivity() {
+        guard sessionID != nil else { return }
+        sessionLastActivity = .now
+        scheduleIdleClose()
+        persistSession()
+    }
+
     private func scheduleIdleClose() {
         idleTask?.cancel()
-        let remaining = max(0, Self.sessionIdle - Date.now.timeIntervalSince(sessionLastActivity ?? .now))
         idleTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(remaining))
-            guard !Task.isCancelled else { return }
-            self?.closeSession()
+            while !Task.isCancelled {
+                guard let self else { return }
+                switch SessionGrouping.idleAction(
+                    now: .now, lastActivity: sessionLastActivity, idle: Self.sessionIdle, answering: isAnswering())
+                {
+                case .close:
+                    closeSession()
+                    return
+                case .wait(let seconds):
+                    try? await Task.sleep(for: .seconds(seconds))
+                }
+            }
         }
     }
 

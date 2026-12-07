@@ -94,4 +94,17 @@ struct SessionTests {
         #expect(start(10, has: false) == true)
         #expect(start(nil) == true)
     }
+
+    @Test func theIdleCountRunsFromTheLastActivityAndNeverWhileAnAnswerIsWritten() {
+        func action(_ since: TimeInterval?, answering: Bool = false) -> SessionGrouping.IdleAction {
+            SessionGrouping.idleAction(
+                now: base, lastActivity: since.map { base.addingTimeInterval(-$0) }, idle: 300, answering: answering)
+        }
+        #expect(action(100) == .wait(200))
+        #expect(action(300) == .close)
+        #expect(action(900) == .close)
+        #expect(action(nil) == .close)
+        // A long answer outlives the idle time; the wait starts over instead of closing.
+        #expect(action(900, answering: true) == .wait(300))
+    }
 }

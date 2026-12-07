@@ -223,17 +223,21 @@ final class LibraryModel {
     /// Follows a timecode link from a chat: the video plays through the router. With ⌘ held the transcript opens
     /// at that moment instead, on the video's page.
     func open(_ citation: Citation) {
+        // The number is the record's place in the chat, as the pack numbered it; one that cannot be read is skipped
+        // there and resolves to nothing here (A-11).
         let ids = assistant.conversation(currentIDs)?.entryIDs ?? currentIDs
-        let videos = ids.compactMap { center.entry($0) }.filter { $0.capture != nil }
-        let index = (citation.video ?? 1) - 1
-        guard videos.indices.contains(index) else { return }
+        guard
+            let id = PackNumbering.entryID(
+                forVideo: citation.video, in: ids, readable: { [center] in center.entry($0)?.capture != nil }),
+            let video = center.entry(id)
+        else { return }
         if NSEvent.modifierFlags.contains(.command) {
             switch route {
-            case .session, .video: jump(to: videos[index].id, at: citation.seconds)
-            case .home, .settings, .welcome: open(videos[index], at: citation.seconds)
+            case .session, .video: jump(to: id, at: citation.seconds)
+            case .home, .settings, .welcome: open(video, at: citation.seconds)
             }
         } else {
-            PlaybackRouter.shared.play(entryID: videos[index].id, at: citation.seconds)
+            PlaybackRouter.shared.play(entryID: id, at: citation.seconds)
         }
     }
 

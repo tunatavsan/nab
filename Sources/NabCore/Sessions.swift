@@ -47,4 +47,18 @@ public enum SessionGrouping {
         guard hasSession, !consumed, let lastActivity else { return true }
         return now.timeIntervalSince(lastActivity) > idle
     }
+
+    public enum IdleAction: Equatable, Sendable {
+        case close
+        case wait(TimeInterval)
+    }
+
+    /// What the idle timer does when it wakes (A-4): the open session closes once `idle` seconds passed since its
+    /// last activity (a nab, a sent question, a finished answer), never while an answer is being written.
+    public static func idleAction(now: Date, lastActivity: Date?, idle: TimeInterval, answering: Bool) -> IdleAction {
+        if answering { return .wait(idle) }
+        guard let lastActivity else { return .close }
+        let left = idle - now.timeIntervalSince(lastActivity)
+        return left <= 0 ? .close : .wait(left)
+    }
 }
