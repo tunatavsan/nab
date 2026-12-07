@@ -14,7 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         center: center, assistant: assistant,
         // ⌘O carries the conversation over, so even one video opens on its chat rather than its transcript.
         openLibrary: { [weak self] ids in self?.libraryWindow().show(select: ids, chat: true) },
-        openVideo: { [weak self] id, seconds in self?.libraryWindow().showVideo(id, at: seconds) })
+        openVideo: { [weak self] id, seconds in self?.libraryWindow().showVideo(id, at: seconds) },
+        iconAnchor: { [weak self] in self?.status.anchorRect })
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if assistant.hasPendingWork, !confirmQuit() { return .terminateCancel }

@@ -247,7 +247,10 @@ nothing goes until the user asks or presses Summarize (⌘↩ or the button; `na
 
 The window is either shown or hidden. `AskPresence` (`NabCore`) is a table of events (a click outside, another app coming to the front, Esc, a close
 command, the shortcut, an opening) and what each does; an answer being written changes none of them, and streaming and
-saving stay in `Assistant`, so closing the window never stops an answer. ⌃⌥S reads the front tab first
+saving stay in `Assistant`, so closing the window never stops an answer. When the window closes while the chat on show is
+being written, `AskCloseStyle.choose` picks how it leaves: it drops toward the menu bar icon (the content rides a clear
+stage window for the 320 ms, since the panel's own frame would cut it) and a three-dot `WritingCapsule` stays under the
+icon for 1.4 s; with Reduce Motion, or without an icon to drop toward, it only fades. Otherwise the close is the plain one. ⌃⌥S reads the front tab first
 (`AskScope.shortcutTarget`): a supported item is added to the session and the library, quietly when it is already
 there, and the window opens on it with the field focused. With no supported tab it opens the newest chat being written
 or holding an unread answer, and then the session. A question typed while an item loads is shown as "Waiting for …" and

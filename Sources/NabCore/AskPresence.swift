@@ -50,6 +50,26 @@ extension AskPresence {
     }
 }
 
+/// How the window leaves (T8.8).
+public enum AskCloseStyle: Equatable, Sendable {
+    /// Today's close: the window lifts out.
+    case plain
+    /// The window only fades; with Reduce Motion, or when the menu bar icon cannot be found.
+    case fade
+    /// The window drops toward the menu bar icon and a small three-dot capsule stays under it for a moment.
+    case drop
+}
+
+extension AskCloseStyle {
+    /// The way out for a window that closes on `event`. An answer being written is what the capsule is for, so only
+    /// then does the close differ from today's. The close command (⌘W, "Later", a trip to Settings or the library)
+    /// is the app's own navigation and stays plain.
+    public static func choose(event: AskEvent, writing: Bool, reduceMotion: Bool, iconKnown: Bool) -> AskCloseStyle {
+        guard writing, event != .closeCommand else { return .plain }
+        return reduceMotion || !iconKnown ? .fade : .drop
+    }
+}
+
 /// The words of the card the rack shows when an answer ends while the window is gone (T2.4).
 public enum AnswerCardText {
     /// The title: the record's name for one record, "N items" for several.

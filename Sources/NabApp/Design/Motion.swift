@@ -37,7 +37,7 @@ enum Motion {
     /// Press feedback.
     static let press = Animation.spring(response: 0.2, dampingFraction: 0.7)
     /// Rows arriving, content swapping, the panel growing.
-    static let settle = Animation.spring(response: 0.42, dampingFraction: 0.84)
+    static let settle = Animation.spring(response: DropMotion.settleResponse, dampingFraction: DropMotion.settleDamping)
     /// A library page fading in; short, so a click feels instant and two pages never show at once.
     static let pageIn = Animation.easeOut(duration: 0.16)
 
@@ -97,6 +97,24 @@ enum WindowMotion {
         let t = CATransform3DMakeTranslation((1 - s) * size.width / 2, (1 - s) * size.height + drop, 0)
         return CATransform3DScale(t, s, s, 1)
     }
+}
+
+/// A window leaving toward the menu bar icon while an answer is still being written (T8.8). The numbers are the
+/// design's; they have not been measured on a screen.
+enum DropMotion {
+    /// The window's size when it arrives at the icon, and the blur it carries there (points of Gaussian radius).
+    static let endScale: CGFloat = 0.16
+    static let blur: CGFloat = 14
+    /// `Motion.settle`'s spring, cut at this many seconds.
+    static let duration = 0.32
+    static let settleResponse = 0.42, settleDamping = 0.84
+    /// The capsule left under the icon: its size, the gap to the icon, how long it stays, and how it goes.
+    static let capsule = CGSize(width: 44, height: 22)
+    static let capsuleGap = Space.xs
+    static let capsuleHold = 1.4
+    static let capsuleFade = 0.2
+    /// The fade of a window that closes while writing under Reduce Motion (the length `Motion.resolved` uses).
+    static let fade = 0.15
 }
 
 /// Loops an opacity pulse for work in flight. With Reduce Motion on, the view stays still and fully lit.

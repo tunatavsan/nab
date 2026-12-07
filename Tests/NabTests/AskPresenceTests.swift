@@ -279,6 +279,29 @@ import Testing
         #expect(AskLayout.headerRows(records: 0, pickerOffered: true) == .init(lead: .picker, chipsOnSecondRow: false))
     }
 
+    @Test func theWindowDropsOnlyWhileAnAnswerIsWritten() {
+        func style(_ event: AskEvent, writing: Bool = true, reduce: Bool = false, icon: Bool = true) -> AskCloseStyle {
+            AskCloseStyle.choose(event: event, writing: writing, reduceMotion: reduce, iconKnown: icon)
+        }
+        // Writing: the way out is a drop, for the ways the user leaves.
+        for event in [AskEvent.outsideClick, .appSwitch, .escape, .shortcut] {
+            #expect(style(event) == .drop)
+            // Reduce Motion, or no icon to drop toward: a fade only.
+            #expect(style(event, reduce: true) == .fade)
+            #expect(style(event, icon: false) == .fade)
+            #expect(style(event, reduce: true, icon: false) == .fade)
+            // Not writing: today's close, whatever else is true.
+            for reduce in [false, true] {
+                for icon in [false, true] {
+                    #expect(style(event, writing: false, reduce: reduce, icon: icon) == .plain)
+                }
+            }
+        }
+        // The app's own navigation does not drop.
+        #expect(style(.closeCommand) == .plain)
+        #expect(style(.closeCommand, reduce: true) == .plain)
+    }
+
     @Test func theStripListsOtherChatsWritingFirstThenUnseen() {
         let strip = AskLayout.strip(writing: ["w1", "cur", "w2"], unseen: ["u1", "w1", "cur"], current: "cur")
         #expect(strip.rows == [.init(chat: "w1", kind: .writing), .init(chat: "w2", kind: .writing)])

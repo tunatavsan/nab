@@ -113,6 +113,9 @@ final class AskWindowController {
     private let assistant: Assistant
     private let openLibrary: ([String]) -> Void
     private let openVideo: (String, TimeInterval) -> Void
+    /// The menu bar icon's rect on screen, for the close that drops toward it (T8.8).
+    private let iconAnchor: () -> NSRect?
+    private let capsule = WritingCapsule()
     private var monitors: [Any] = []
     /// Another application coming to the front (T8.4); installed with the monitors.
     private var appObserver: NSObjectProtocol?
@@ -127,8 +130,9 @@ final class AskWindowController {
 
     init(
         center: CaptureCenter, assistant: Assistant, openLibrary: @escaping ([String]) -> Void,
-        openVideo: @escaping (String, TimeInterval) -> Void
+        openVideo: @escaping (String, TimeInterval) -> Void, iconAnchor: @escaping () -> NSRect? = { nil }
     ) {
+        self.iconAnchor = iconAnchor
         self.center = center
         self.assistant = assistant
         self.openLibrary = openLibrary
@@ -221,7 +225,13 @@ final class AskWindowController {
         UIProbe.log("ask event=\(event) pinned=\(model.isPinned) next=\(next)")
         guard next != presence else { return }
         switch next {
-        case .hidden: hideWindow()
+        case .hidden:
+            let anchor = menuBarAnchor()
+            let style = AskCloseStyle.choose(
+                event: event, writing: assistant.isStreaming(model.ids), reduceMotion: LightMotion.reduceMotion,
+                iconKnown: anchor != nil)
+            UIProbe.log("ask close style=\(style)")
+            hideWindow(style: style, anchor: anchor)
         case .window: presentWindow()
         }
     }
@@ -230,6 +240,7 @@ final class AskWindowController {
     func shows(chat: String) -> Bool { presence == .window && Conversation.id(for: model.ids) == chat }
 
     private func presentWindow() {
+        capsule.hide()
         model.onScreen = true
         panel.present(probe: "ask.open")
         panel.makeKey()
@@ -240,11 +251,29 @@ final class AskWindowController {
         assistant.markSeen(Conversation.id(for: model.ids))
     }
 
-    private func hideWindow() {
+    /// The icon's rect when it really is in the menu bar of a screen (not before it is laid out, not hidden).
+    private func menuBarAnchor() -> NSRect? {
+        guard let anchor = iconAnchor(),
+            let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchor) }),
+            anchor.minY >= screen.visibleFrame.maxY - 1
+        else { return nil }
+        return anchor
+    }
+
+    private func hideWindow(style: AskCloseStyle, anchor: NSRect?) {
         removeMonitors()
         model.choosing = false
         model.onScreen = false
-        panel.dismiss(probe: "ask.close")
+        switch style {
+        case .plain: panel.dismiss(probe: "ask.close")
+        case .fade: panel.dismissFading()
+        case .drop:
+            if let anchor {
+                panel.dismissToward(anchor) { [capsule] in capsule.show(under: anchor) }
+            } else {
+                panel.dismissFading()
+            }
+        }
         become(.hidden, chat: model.ids)
     }
 
