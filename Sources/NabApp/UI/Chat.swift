@@ -449,12 +449,10 @@ struct SendButton: View {
                 .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(enabled ? Palette.onAccent : Palette.inkTertiary)
                 .frame(width: size, height: size)
-                .background(
-                    enabled ? Palette.accent : (neutralWhenIdle ? Palette.control : Palette.accentSoft), in: .circle
-                )
+                .background(enabled ? .clear : (neutralWhenIdle ? Palette.control : Palette.accentSoft), in: .circle)
                 .contentShape(.circle)
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(PrimaryButtonStyle(shape: Circle(), live: enabled))
         .disabled(!enabled)
         .animation(Motion.snap, value: stop)
         .animation(Motion.snap, value: enabled)

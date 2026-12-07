@@ -70,6 +70,13 @@ public struct GroundRecipe: Sendable {
     /// The wash of a cell on the ground (`Palette.raised`).
     public let cell: UInt32
     public let cellAlpha: Double
+    /// Washes of the same ink as the cell (white in dark, near-black in light), as `Palette` draws them (T8.3): a row
+    /// or button under the pointer, a row pressed, the selected row, a round control at rest and under the pointer.
+    public let hoverAlpha: Double
+    public let pressedAlpha: Double
+    public let selectedAlpha: Double
+    public let controlAlpha: Double
+    public let controlHoverAlpha: Double
 
     /// The glass with `background` behind the window: between the two measured ends it is taken as linear in the
     /// background, as a blend is.
@@ -88,12 +95,38 @@ public struct GroundRecipe: Sendable {
         RGB(hex: cell).over(ground(over: background), alpha: cellAlpha)
     }
 
+    /// A wash of the cell's ink with `alpha` coverage over `base`.
+    public func wash(_ alpha: Double, over base: RGB) -> RGB { RGB(hex: cell).over(base, alpha: alpha) }
+
+    /// A row's fill under the pointer, on the ground.
+    public func hover(over background: RGB) -> RGB { wash(hoverAlpha, over: ground(over: background)) }
+
+    /// A round control's fill at rest and under the pointer, on the ground.
+    public func control(over background: RGB) -> RGB { wash(controlAlpha, over: ground(over: background)) }
+    public func controlHover(over background: RGB) -> RGB { wash(controlHoverAlpha, over: ground(over: background)) }
+
     /// Glass measured at L* 24.5 on white and 12.2 on black; the veil brings it to about 13.7 and 9.1.
     public static let dark = GroundRecipe(
         underlay: 0x1C1E22, underlayAlpha: 0.95, tint: 0x000000, tintAlpha: 0.10, veil: 0x141619, veilAlpha: 0.65,
-        glassOnWhite: 58, glassOnBlack: 32, cell: 0xFFFFFF, cellAlpha: 0.045)
+        glassOnWhite: 58, glassOnBlack: 32, cell: 0xFFFFFF, cellAlpha: 0.045,
+        hoverAlpha: 0.12, pressedAlpha: 0.20, selectedAlpha: 0.16, controlAlpha: 0.06, controlHoverAlpha: 0.14)
     /// Glass measured at L* 94.5 on white and 98.0 on black, already on target: no veil.
     public static let light = GroundRecipe(
         underlay: 0xECEEF1, underlayAlpha: 0.93, tint: 0xFFFFFF, tintAlpha: 0.25, veil: 0x000000, veilAlpha: 0,
-        glassOnWhite: 239, glassOnBlack: 249, cell: 0x14181E, cellAlpha: 0.06)
+        glassOnWhite: 239, glassOnBlack: 249, cell: 0x14181E, cellAlpha: 0.06,
+        hoverAlpha: 0.14, pressedAlpha: 0.22, selectedAlpha: 0.16, controlAlpha: 0.06, controlHoverAlpha: 0.14)
+}
+
+/// The lime button's states (T8.3): the fill at rest, under the pointer and pressed, and what the hover adds.
+public enum LimeRecipe {
+    public static let rest: UInt32 = 0xC6F06A
+    public static let hover: UInt32 = 0xD6F78C
+    public static let pressed: UInt32 = 0xB2DA55
+    /// The button under the pointer grows a little, pressed it sinks.
+    public static let hoverScale = 1.02
+    public static let pressedScale = 0.97
+    /// The 1 pt inner border (white) and the glow (the rest lime) around a hovered button.
+    public static let rimAlpha = 0.35
+    public static let glowAlpha = 0.28
+    public static let glowRadius = 10.0
 }

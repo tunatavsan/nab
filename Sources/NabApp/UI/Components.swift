@@ -309,7 +309,7 @@ struct NabButton: View {
                 }
                 .contentShape(.rect(cornerRadius: Radius.row, style: .continuous))
         }
-        .buttonStyle(PressableStyle(scale: 0.97))
+        .modifier(NabButtonStyle(primary: kind == .primary))
         .opacity(enabled ? 1 : 0.45)
         .onHover { over in withAnimation(Motion.snap) { hovering = over } }
         .accessibilityLabel(title)
@@ -359,9 +359,22 @@ struct NabButton: View {
 
     private var fill: Color {
         switch kind {
-        case .primary: hovering ? Palette.accentHover : Palette.accent
+        case .primary: .clear
         case .secondary: hovering ? Palette.selected : Palette.raised
         case .ghost: hovering ? Palette.hover : .clear
+        }
+    }
+}
+
+/// The lime button takes the shared `PrimaryButtonStyle`, which draws its fill and its hover; the others sink a little.
+private struct NabButtonStyle: ViewModifier {
+    let primary: Bool
+
+    func body(content: Content) -> some View {
+        if primary {
+            content.buttonStyle(PrimaryButtonStyle())
+        } else {
+            content.buttonStyle(PressableStyle(scale: 0.97))
         }
     }
 }
@@ -485,7 +498,7 @@ private struct SegmentOption: View {
                 .padding(.horizontal, 12)
                 .frame(height: Space.minTarget)
                 .background(
-                    on ? Palette.accent : hovering ? Palette.hover : .clear,
+                    on ? (hovering ? Palette.accentHover : Palette.accent) : hovering ? Palette.hover : .clear,
                     in: .rect(cornerRadius: Radius.thumbSmall, style: .continuous)
                 )
                 .contentShape(.rect)

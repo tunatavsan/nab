@@ -177,6 +177,7 @@ private struct FilterChip: View {
     let title: String
     let on: Bool
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -185,11 +186,17 @@ private struct FilterChip: View {
                 .foregroundStyle(on ? Palette.onAccent : Palette.inkSecondary)
                 .padding(.horizontal, 10)
                 .frame(height: LibraryMetrics.chipHeight)
-                .background(on ? Palette.accent : Palette.control, in: .capsule)
+                .background(
+                    on
+                        ? (hovering ? Palette.accentHover : Palette.accent)
+                        : hovering ? Palette.controlHover : Palette.control,
+                    in: .capsule
+                )
                 .overlay(Capsule().strokeBorder(on ? Color.clear : Palette.controlBorder))
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .onHover { over in withAnimation(Motion.snap) { hovering = over } }
         .accessibilityLabel(title)
         .accessibilityAddTraits(on ? .isSelected : [])
     }

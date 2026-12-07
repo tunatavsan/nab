@@ -106,6 +106,65 @@ import Testing
         }
     }
 
+    // MARK: Hover (T8.3)
+
+    private func steps(_ recipe: GroundRecipe, _ background: RGB) -> (ground: Double, cell: Double, control: Double) {
+        let hover = recipe.hover(over: background).lightness
+        return (
+            abs(hover - recipe.ground(over: background).lightness),
+            abs(hover - recipe.cell(over: background).lightness),
+            abs(recipe.controlHover(over: background).lightness - recipe.control(over: background).lightness)
+        )
+    }
+
+    @Test func aHoveredRowIsSixStepsOffTheGroundAndOffItsCellOnEitherBackground() {
+        for recipe in [GroundRecipe.dark, GroundRecipe.light] {
+            for background in [RGB.white, RGB.black] {
+                let step = steps(recipe, background)
+                #expect(step.ground >= 6)
+                #expect(step.cell >= 6)
+                #expect(step.control >= 6)
+            }
+        }
+    }
+
+    @Test func aHoverLightensTheDarkGroundAndDarkensTheLightOne() {
+        for background in [RGB.white, RGB.black] {
+            #expect(
+                GroundRecipe.dark.hover(over: background).lightness
+                    > GroundRecipe.dark.ground(over: background).lightness)
+            #expect(
+                GroundRecipe.light.hover(over: background).lightness
+                    < GroundRecipe.light.ground(over: background).lightness)
+            #expect(
+                GroundRecipe.dark.controlHover(over: background).lightness
+                    > GroundRecipe.dark.control(over: background).lightness)
+            #expect(
+                GroundRecipe.light.controlHover(over: background).lightness
+                    < GroundRecipe.light.control(over: background).lightness)
+        }
+    }
+
+    @Test func pressAndSelectionStayStrongerThanHover() {
+        for recipe in [GroundRecipe.dark, GroundRecipe.light] {
+            #expect(recipe.pressedAlpha > recipe.hoverAlpha)
+            #expect(recipe.selectedAlpha > recipe.hoverAlpha)
+        }
+    }
+
+    @Test func theLimeStatesAreLighterAndDeeperThanTheRestAndKeepTheirInkReadable() {
+        #expect(LimeRecipe.rest == 0xC6F06A && LimeRecipe.hover == 0xD6F78C && LimeRecipe.pressed == 0xB2DA55)
+        let rest = RGB(hex: LimeRecipe.rest).lightness
+        #expect(RGB(hex: LimeRecipe.hover).lightness - rest >= 3)
+        #expect(rest - RGB(hex: LimeRecipe.pressed).lightness >= 3)
+        let ink = RGB(hex: 0x0F1115)
+        for fill in [LimeRecipe.rest, LimeRecipe.hover, LimeRecipe.pressed] {
+            #expect(ink.contrast(with: RGB(hex: fill)) >= 7)
+        }
+        #expect(LimeRecipe.hoverScale == 1.02 && LimeRecipe.pressedScale == 0.97)
+        #expect(LimeRecipe.rimAlpha == 0.35 && LimeRecipe.glowAlpha == 0.28 && LimeRecipe.glowRadius == 10)
+    }
+
     @Test func theThreeInksReadOnTheirWorstCell() {
         // The worst cell: the lightest dark one (white behind), the darkest light one (black behind).
         let dark = GroundRecipe.dark.cell(over: .white)

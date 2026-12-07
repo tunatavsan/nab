@@ -48,9 +48,16 @@ enum Palette {
     /// Selected card border and the rim of floating layers.
     static let lineStrong = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.14, lightAlpha: 0.16)
     /// Selected row or card fill, and the "on" segment of a picker.
-    static let selected = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.08, lightAlpha: 0.06)
-    static let hover = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.05, lightAlpha: 0.05)
-    static let pressed = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.09, lightAlpha: 0.10)
+    static let selected = dynamic(
+        dark: GroundRecipe.dark.cell, light: GroundRecipe.light.cell, darkAlpha: GroundRecipe.dark.selectedAlpha,
+        lightAlpha: GroundRecipe.light.selectedAlpha)
+    /// A row, chip or icon button under the pointer: at least 6 L* off its rest state on the ground (T8.3, tests).
+    static let hover = dynamic(
+        dark: GroundRecipe.dark.cell, light: GroundRecipe.light.cell, darkAlpha: GroundRecipe.dark.hoverAlpha,
+        lightAlpha: GroundRecipe.light.hoverAlpha)
+    static let pressed = dynamic(
+        dark: GroundRecipe.dark.cell, light: GroundRecipe.light.cell, darkAlpha: GroundRecipe.dark.pressedAlpha,
+        lightAlpha: GroundRecipe.light.pressedAlpha)
 
     static let ink = dynamic(dark: 0xE8EAED, light: 0x14161A)
     /// Secondary and tertiary ink sit on glass, so they are set for the brightest desktop that can show through it,
@@ -65,9 +72,14 @@ enum Palette {
     /// Behind thumbnails while they load.
     static let well = dynamic(dark: 0x0A0B0D, light: 0x222529)
     /// Lime fills: the primary action, the live dot, the current selection.
-    static let accent = dynamic(dark: 0xC6F06A, light: 0xC6F06A)
-    /// A lime button under the pointer.
-    static let accentHover = accent.opacity(0.9)
+    static let accent = dynamic(dark: LimeRecipe.rest, light: LimeRecipe.rest)
+    /// A lime button or selected lime part under the pointer: a lighter lime.
+    static let accentHover = dynamic(dark: LimeRecipe.hover, light: LimeRecipe.hover)
+    /// A lime button while it is pressed: a deeper lime.
+    static let accentPressed = dynamic(dark: LimeRecipe.pressed, light: LimeRecipe.pressed)
+    /// The glow around a hovered lime button, and its 1 pt inner border.
+    static let accentGlow = accent.opacity(LimeRecipe.glowAlpha)
+    static let accentRim = Color.white.opacity(LimeRecipe.rimAlpha)
     /// Text or glyphs on a lime fill.
     static let onAccent = dynamic(dark: 0x0F1115, light: 0x0F1115)
     /// Lime as text or a line on a neutral surface.
@@ -95,8 +107,12 @@ enum Palette {
     /// Behind text editors.
     static let field = Color.primary.opacity(0.06)
     /// Fill and border of round glass controls, at rest and while hovered.
-    static let control = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.06, lightAlpha: 0.06)
-    static let controlHover = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.12, lightAlpha: 0.10)
+    static let control = dynamic(
+        dark: GroundRecipe.dark.cell, light: GroundRecipe.light.cell, darkAlpha: GroundRecipe.dark.controlAlpha,
+        lightAlpha: GroundRecipe.light.controlAlpha)
+    static let controlHover = dynamic(
+        dark: GroundRecipe.dark.cell, light: GroundRecipe.light.cell, darkAlpha: GroundRecipe.dark.controlHoverAlpha,
+        lightAlpha: GroundRecipe.light.controlHoverAlpha)
     static let controlBorder = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.08, lightAlpha: 0.10)
     static let controlBorderHover = dynamic(dark: 0xFFFFFF, light: 0x14181E, darkAlpha: 0.18, lightAlpha: 0.18)
 
