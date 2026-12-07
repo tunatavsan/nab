@@ -819,6 +819,7 @@ struct AskView: View {
         .onScrollPhaseChange { _, now in
             if now == .idle { followsBottom = atBottom }
         }
+        .scrollProbe("chat.scroll")
     }
 
     /// Puts the top of the last question at the top of the area (the top of the chat when there is none).

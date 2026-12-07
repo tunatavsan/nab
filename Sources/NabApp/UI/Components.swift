@@ -500,33 +500,41 @@ struct KeycapRow: View {
     }
 }
 
-/// A timecode in an answer or a transcript.
+/// A timecode in a transcript, a drawer or a chapter list: the button form of the answer's inline chip (T6).
+/// `interactive: false` draws the face only, for a row that is itself the button; `hot` then stands for the row's
+/// hover. `active` marks the moment that is open.
 struct TimecodeChip: View {
-    let label: String
+    let seconds: TimeInterval
+    var video: Int?
     var active = false
+    var hot = false
+    var interactive = true
     let action: () -> Void
 
-    init(_ label: String, active: Bool = false, action: @escaping () -> Void) {
-        self.label = label
+    init(
+        _ seconds: TimeInterval, video: Int? = nil, active: Bool = false, hot: Bool = false, interactive: Bool = true,
+        action: @escaping () -> Void = {}
+    ) {
+        self.seconds = seconds
+        self.video = video
         self.active = active
+        self.hot = hot
+        self.interactive = interactive
         self.action = action
     }
 
+    private var label: String { (video.map { "\($0) · " } ?? "") + Timecode.string(seconds) }
+
     var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(Typeface.chip)
-                .foregroundStyle(active ? Palette.onAccent : Palette.accentInk)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(
-                    active ? Palette.accent : Palette.accentWash,
-                    in: .rect(cornerRadius: Radius.chip, style: .continuous)
-                )
-                .contentShape(.rect)
+        if interactive {
+            Button(action: action) { EmptyView() }
+                .buttonStyle(ChipButtonStyle(label: label, active: active, hot: hot))
+                .help(ChipRules.playHelp(seconds))
+                .accessibilityLabel(ChipRules.accessibilityLabel(Citation(video: video, seconds: seconds)))
+                .accessibilityAddTraits(.isLink)
+        } else {
+            ChipFace(label: label, active: active, hot: hot, pressed: false)
         }
-        .buttonStyle(PressableStyle(scale: 0.95))
-        .accessibilityLabel("Timecode \(label)")
     }
 }
 

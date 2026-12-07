@@ -140,4 +140,61 @@ struct ConversationTests {
         let moved = ChatContext.pack([(number: 2, capture: capture("b"))])
         #expect(moved.contains("Index:\n2. Talk b\n"))
     }
+
+    @Test func chipLabelKeepsTheTimeOnOneLine() {
+        #expect(ChipRules.label("2 · 12:40") == "2\u{00A0}·\u{00A0}12:40")
+        #expect(ChipRules.label("1:05") == "1:05")
+    }
+
+    @Test func chipAccessibilityNamesTheMomentForOneVideoAndForSeveral() {
+        #expect(ChipRules.accessibilityLabel(Citation(video: nil, seconds: 760)) == "Play from 12 minutes 40 seconds")
+        #expect(
+            ChipRules.accessibilityLabel(Citation(video: 2, seconds: 760))
+                == "Play from 12 minutes 40 seconds, source 2")
+        #expect(
+            ChipRules.accessibilityLabel(Citation(video: nil, seconds: 3723))
+                == "Play from 1 hour 2 minutes 3 seconds")
+        #expect(ChipRules.accessibilityLabel(Citation(video: nil, seconds: 60)) == "Play from 1 minute")
+        #expect(ChipRules.accessibilityLabel(Citation(video: 3, seconds: 0)) == "Play from 0 seconds, source 3")
+    }
+
+    @Test func chipStateFollowsPressThenOpenThenHover() {
+        #expect(ChipRules.state(hovered: false, pressed: false, active: false) == .rest)
+        #expect(ChipRules.state(hovered: true, pressed: false, active: false) == .hover)
+        #expect(ChipRules.state(hovered: true, pressed: false, active: true) == .active)
+        #expect(ChipRules.state(hovered: true, pressed: true, active: true) == .pressed)
+    }
+
+    @Test func chipLookTableMatchesTheDesign() {
+        let rest = ChipRules.look(.rest)
+        #expect(rest.fill == .wash && rest.ink == .accentInk && !rest.inset && rest.glyphOpacity == 0.6)
+        let hover = ChipRules.look(.hover)
+        #expect(hover.fill == .soft && hover.inset && hover.glyphOpacity == 1 && hover.scale == 1.04 && hover.lift == 1)
+        let pressed = ChipRules.look(.pressed)
+        #expect(pressed.fill == .accentPressed && pressed.ink == .onAccent && pressed.scale == 0.97)
+        let active = ChipRules.look(.active)
+        #expect(active.fill == .accent && active.ink == .onAccent && active.glyph == .playing)
+        #expect(ChipRules.look(.rest, focused: true).focusRing)
+        #expect(!ChipRules.look(.rest).focusRing)
+    }
+
+    @Test func reduceMotionRemovesLiftAndGrowthButKeepsColors() {
+        let hover = ChipRules.look(.hover, reduceMotion: true)
+        #expect(hover.scale == 1 && hover.lift == 0 && hover.fill == .soft)
+        #expect(ChipRules.look(.pressed, reduceMotion: true).scale == 1)
+    }
+
+    @Test func aButtonChipReachesTheMinimumTargetWithoutGrowingItsFace() {
+        #expect(ChipRules.minTarget == 28)
+        #expect(ChipRules.targetInset(face: 20) == 4)
+        #expect(ChipRules.targetInset(face: 28) == 0)
+        #expect(ChipRules.targetInset(face: 40) == 0)
+    }
+
+    @Test func aButtonChipSaysWhatItPlaysAndShowsFocus() {
+        #expect(ChipRules.playHelp(760) == "Play from 12:40")
+        #expect(ChipRules.playHelp(3723) == "Play from 1:02:03")
+        #expect(ChipRules.look(.active, focused: true).focusRing)
+        #expect(ChipRules.look(.hover, focused: true, reduceMotion: true).focusRing)
+    }
 }

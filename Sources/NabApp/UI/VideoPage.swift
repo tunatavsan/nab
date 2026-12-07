@@ -403,10 +403,12 @@ struct RecordBody: View {
                         VStack(alignment: .leading, spacing: 14) {
                             if let chapter = paragraph.chapter {
                                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    Text(Timecode.string(paragraph.start))
-                                        .font(Typeface.mono)
-                                        .foregroundStyle(Palette.inkTertiary)
-                                        .frame(width: 44, alignment: .leading)
+                                    TimecodeChip(paragraph.start) {
+                                        if capture != nil {
+                                            PlaybackRouter.shared.play(entryID: entry.id, at: paragraph.start)
+                                        }
+                                    }
+                                    .frame(width: ChipMetrics.blockColumn, alignment: .leading)
                                     Text(chapter).font(Typeface.heading).foregroundStyle(Palette.ink)
                                 }
                                 .padding(.top, Space.m)
@@ -466,24 +468,15 @@ private struct ParagraphRow: View {
     let matches: [(index: Int, match: TranscriptMatch)]
     let current: Int?
     let lit: Bool
-    @State private var hovering = false
 
     private var hasCurrent: Bool { matches.contains { $0.index == current } }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Button {
+            TimecodeChip(paragraph.start, active: lit || hasCurrent) {
                 if let entryID { PlaybackRouter.shared.play(entryID: entryID, at: paragraph.start) }
-            } label: {
-                Text(Timecode.string(paragraph.start))
-                    .font(Typeface.chip)
-                    .foregroundStyle(lit || hasCurrent || hovering ? Palette.accentInk : Palette.inkTertiary)
-                    .frame(width: 44, alignment: .leading)
-                    .contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .onHover { over in withAnimation(Motion.snap) { hovering = over } }
-            .help("Play from \(Timecode.string(paragraph.start))")
+            .frame(width: ChipMetrics.blockColumn, alignment: .leading)
             Text(TranscriptText.marked(paragraph.text, matches: matches, current: current))
                 .font(Typeface.reading)
                 .lineSpacing(Typeface.readingLineSpacing)
@@ -511,10 +504,8 @@ private struct ChapterRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Text(Timecode.string(chapter.start))
-                    .font(Typeface.chip)
-                    .foregroundStyle(current || hovering ? Palette.accentInk : Palette.inkTertiary)
-                    .frame(width: 48, alignment: .leading)
+                TimecodeChip(chapter.start, active: current, hot: hovering, interactive: false)
+                    .frame(width: ChipMetrics.blockColumn, alignment: .leading)
                 Text(chapter.title)
                     .font(current ? Typeface.rowTitle : Typeface.body)
                     .foregroundStyle(current ? Palette.ink : Palette.inkSecondary)

@@ -226,23 +226,13 @@ private struct PassageRow: View {
     let entryID: String?
     let matches: [(index: Int, match: TranscriptMatch)]
     let lit: Bool
-    @State private var hovering = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Button {
+            TimecodeChip(paragraph.start, active: lit) {
                 if let entryID { PlaybackRouter.shared.play(entryID: entryID, at: paragraph.start) }
-            } label: {
-                Text(Timecode.string(paragraph.start))
-                    .font(lit ? Typeface.chip : Typeface.mono)
-                    .foregroundStyle(lit || hovering ? Palette.accentInk : Palette.inkTertiary)
-                    .frame(width: 40, alignment: .leading)
-                    .padding(.top, 2)
-                    .contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .onHover { over in withAnimation(Motion.snap) { hovering = over } }
-            .help("Play from \(Timecode.string(paragraph.start))")
+            .frame(width: ChipMetrics.blockColumn, alignment: .leading)
             Text(TranscriptText.marked(paragraph.text, matches: matches, current: nil))
                 .font(Typeface.body)
                 .lineSpacing(4)

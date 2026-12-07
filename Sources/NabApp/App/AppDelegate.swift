@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         runShortcut(String(raw.dropFirst("shortcut:".count)))
                     } else if raw.hasPrefix("wait:"), let seconds = Double(raw.dropFirst("wait:".count)) {
                         try? await Task.sleep(for: .seconds(seconds))
-                    } else if ["ask:", "lib:", "panel:"].contains(where: raw.hasPrefix) {
+                    } else if ["ask:", "lib:", "panel:", "chip:"].contains(where: raw.hasPrefix) {
                         runHook(String(raw))
                     } else if let url = URL(string: String(raw)) {
                         application(NSApp, open: [url])
@@ -190,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         /// Debug hooks read only from `NAB_OPEN`, never from a `nab://` link: `ask:<event>` reaches the Ask window,
-        /// `lib:<event>` the library window, `panel:open` opens the menu bar panel, `panel:answer:<n>` presses the n-th row of its Answers cell and `panel:key:<n>` types ⌘n in the open panel. Text after a second colon is percent-decoded.
+        /// `lib:<event>` the library window, `panel:open` opens the menu bar panel, `panel:answer:<n>` presses the n-th row of its Answers cell and `panel:key:<n>` types ⌘n in the open panel; `chip:hover:<n>`, `chip:press:<n>`, `chip:active:<n>`, `chip:rest:<n>` hold the n-th timecode chip of an answer in a state. Text after a second colon is percent-decoded.
         private func runHook(_ raw: String) {
             let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
             guard parts.count == 2 else { return }
@@ -210,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 status.simulateAnswer(Int(event.dropFirst("answer:".count)) ?? 0)
             case ("panel", let event) where event.hasPrefix("key:"):
                 status.simulateAnswer((Int(event.dropFirst("key:".count)) ?? 1) - 1, key: true)
+            case ("chip", let event): ChipDriver.shared.apply(event)
             default: UIProbe.log("hook unknown=\(raw)")
             }
         }

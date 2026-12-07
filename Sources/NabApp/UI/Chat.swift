@@ -71,6 +71,7 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .scrollIndicators(.automatic)
+            .scrollProbe("chat.scroll")
         }
     }
 
