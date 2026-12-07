@@ -13,7 +13,6 @@ struct ChatView: View {
     var activeCitation: Citation?
     @State private var draft = ""
     @State private var choosing = false
-    @State private var selection: TextSelection?
     @FocusState private var composing: Bool
 
     private var assistant: Assistant { model.assistant }
@@ -142,23 +141,20 @@ struct ChatView: View {
     private func composer(busy: Bool) -> some View {
         let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !ordered.isEmpty
         return HStack(alignment: .bottom, spacing: 6) {
-            TextField(
-                entryIDs.count == 1 ? "Ask about this" : "Ask about these", text: $draft,
-                selection: $selection, axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(Typeface.body)
-            .foregroundStyle(Palette.ink)
-            .lineLimit(1...8)
-            .focused($composing)
-            .onSubmit(send)
-            .onKeyPress(.return, phases: .down) { press in
-                guard press.modifiers.contains(.option) || press.modifiers.contains(.shift) else { return .ignored }
-                insertNewline()
-                return .handled
-            }
-            .padding(.vertical, 9)
-            .accessibilityLabel("Ask a question")
+            TextField(entryIDs.count == 1 ? "Ask about this" : "Ask about these", text: $draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(Typeface.body)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1...8)
+                .focused($composing)
+                .onSubmit(send)
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.contains(.option) || press.modifiers.contains(.shift) else { return .ignored }
+                    insertLineBreakAtCursor()
+                    return .handled
+                }
+                .padding(.vertical, 9)
+                .accessibilityLabel("Ask a question")
             ScopeMenu(ids: entryIDs, model: model)
                 .padding(.bottom, 4)
             ModelMenu(assistant: assistant)
@@ -191,11 +187,6 @@ struct ChatView: View {
         if assistant.ask(draft, about: entryIDs) { draft = "" }
     }
 
-    /// ⌥Return: a line break at the cursor.
-    private func insertNewline() {
-        insertLineBreak(into: &draft, selection: &selection)
-    }
-
     /// Links in an answer arrive here, written or selectable: timecodes stay in the app, other links go through
     /// `AnswerLinks`.
     private func cite(_ url: URL) -> OpenURLAction.Result {
@@ -205,15 +196,12 @@ struct ChatView: View {
     }
 }
 
-/// ⌥Return in a field: a line break at the cursor, or at the end when nothing is selected.
-func insertLineBreak(into text: inout String, selection: inout TextSelection?) {
-    if let current = selection, case .selection(let range) = current.indices {
-        let offset = text.distance(from: text.startIndex, to: range.lowerBound)
-        text.replaceSubrange(range, with: "\n")
-        selection = TextSelection(insertionPoint: text.index(text.startIndex, offsetBy: offset + 1))
-    } else {
-        text += "\n"
-    }
+/// ⌥Return or ⇧Return in a composer: a line break at the cursor, typed by the field's own editor. The composers
+/// bind no `selection:` on purpose. A window has one field editor; a press on selectable answer text takes it, and a
+/// bound selection then echoed every selection change of the answer back into the view, which reset the text and
+/// changed the selection again: the window hung until it was force quit (T8.1).
+@MainActor func insertLineBreakAtCursor() {
+    NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
 }
 
 /// A question as a quiet bubble on the right; a summary request is a label, not the long instruction.

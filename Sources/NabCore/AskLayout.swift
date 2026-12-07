@@ -20,12 +20,32 @@ public enum AskLayout {
         min(ceilingTop, max(ceilingFloor, visibleHeight * ceilingShare))
     }
 
-    /// The height of the answer area. Busy, it never shrinks below `previous` and grows by whole steps, so the
-    /// composer and its Stop button do not move on every chunk; idle it fits its content. Both stop at `ceiling`.
+    /// A measured height as the layout uses it: whole points, so a fraction that comes and goes changes nothing.
+    public static func fit(_ height: CGFloat) -> CGFloat { height.rounded(.up) }
+
+    /// The height of the answer area, in whole points. While a chat stays open it never shrinks below `previous`,
+    /// the tallest it has been, so it cannot swing between two heights; and it grows only for content at least a
+    /// point taller. Idle it grows to fit the content; busy by whole steps, so the composer and its Stop button do
+    /// not move on every chunk. Both stop at `ceiling`.
     public static func answerHeight(content: CGFloat, previous: CGFloat, busy: Bool, ceiling: CGFloat) -> CGFloat {
-        guard busy else { return min(content, ceiling) }
-        let stepped = (content / growthStep).rounded(.up) * growthStep
-        return min(ceiling, max(previous, stepped))
+        let ceiling = ceiling.rounded(.down)
+        guard content - previous >= 1 else { return min(previous, ceiling) }
+        return min(ceiling, busy ? (content / growthStep).rounded(.up) * growthStep : fit(content))
+    }
+
+    /// What the window does with a new height for its content.
+    public enum HeightStep: Equatable, Sendable {
+        /// Within a point of the height it has: nothing, so the same height is never set twice.
+        case keep
+        case apply(CGFloat)
+        /// A mouse button is down (a press, a selection being dragged): the height waits for the release.
+        case hold(CGFloat)
+    }
+
+    public static func heightStep(content: CGFloat, current: CGFloat, pressed: Bool) -> HeightStep {
+        let next = fit(content)
+        guard abs(next - current) >= 1 else { return .keep }
+        return pressed ? .hold(next) : .apply(next)
     }
 
     /// The top edge of a window `height` tall, kept so that its bottom stays above the visible frame's bottom

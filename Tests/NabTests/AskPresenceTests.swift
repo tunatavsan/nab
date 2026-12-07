@@ -124,9 +124,47 @@ import Testing
         #expect(busy(900, 288) == 550)
     }
 
-    @Test func anIdleAnswerFitsItsContentUpToTheCeiling() {
-        #expect(AskLayout.answerHeight(content: 120, previous: 288, busy: false, ceiling: 550) == 120)
+    @Test func anIdleAnswerFitsItsContentUpToTheCeilingButNeverShrinksWhileTheChatIsOpen() {
+        #expect(AskLayout.answerHeight(content: 120, previous: 0, busy: false, ceiling: 550) == 120)
+        #expect(AskLayout.answerHeight(content: 120.4, previous: 0, busy: false, ceiling: 550) == 121)
+        #expect(AskLayout.answerHeight(content: 120, previous: 288, busy: false, ceiling: 550) == 288)
         #expect(AskLayout.answerHeight(content: 900, previous: 0, busy: false, ceiling: 550) == 550)
+        // A smaller screen lowers the ceiling, and the area with it.
+        #expect(AskLayout.answerHeight(content: 300, previous: 500, busy: false, ceiling: 360) == 360)
+    }
+
+    @Test func theAnswerHeightSettlesInWholePointsAndCannotSwing() {
+        for busy in [false, true] {
+            for content in [120.2, 300.6, 387.0, 401.9] as [CGFloat] {
+                let settled = AskLayout.answerHeight(content: content, previous: 0, busy: busy, ceiling: 621)
+                #expect(settled == settled.rounded())
+                #expect(
+                    AskLayout.answerHeight(content: settled, previous: settled, busy: busy, ceiling: 621) == settled)
+                // Half a point either way, as a text editor taking over the text can make it: nothing moves.
+                for wobble in [-0.5, 0.5] as [CGFloat] {
+                    let next = AskLayout.answerHeight(
+                        content: content + wobble, previous: settled, busy: busy, ceiling: 621)
+                    #expect(next == settled)
+                }
+                // Shorter content while the chat stays open: the area keeps its height.
+                #expect(
+                    AskLayout.answerHeight(content: content - 40, previous: settled, busy: busy, ceiling: 621)
+                        == settled)
+            }
+        }
+        for value in [0.2, 99.5, 387.0, 401.01] as [CGFloat] {
+            #expect(AskLayout.fit(AskLayout.fit(value)) == AskLayout.fit(value))
+        }
+    }
+
+    @Test func theWindowSetsAHeightOnceAndWaitsForTheMouseRelease() {
+        #expect(AskLayout.heightStep(content: 400.3, current: 401, pressed: false) == .keep)
+        #expect(AskLayout.heightStep(content: 400.6, current: 401, pressed: true) == .keep)
+        // A window left at a fraction is not set again for half a point.
+        #expect(AskLayout.heightStep(content: 400.2, current: 400.5, pressed: false) == .keep)
+        #expect(AskLayout.heightStep(content: 449.2, current: 400, pressed: false) == .apply(450))
+        #expect(AskLayout.heightStep(content: 360, current: 400, pressed: false) == .apply(360))
+        #expect(AskLayout.heightStep(content: 449.2, current: 400, pressed: true) == .hold(450))
     }
 
     @Test func aWindowIsPulledUpWhenItsBottomWouldLeaveTheScreen() {

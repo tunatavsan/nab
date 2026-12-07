@@ -66,6 +66,10 @@ final class AskModel {
     @ObservationIgnored var summarize: () -> Void = {}
     @ObservationIgnored var sent: (AskScope, Bool, Int) -> Void = { _, _, _ in }
     @ObservationIgnored var setHeight: (CGFloat) -> Void = { _ in }
+    #if DEBUG
+        /// Where the answer area is in the window's content (top-left origin), for the `ask:textdown` hook.
+        @ObservationIgnored var answerFrame: CGRect = .zero
+    #endif
     @ObservationIgnored var togglePin: () -> Void = {}
     @ObservationIgnored var stop: () -> Void = {}
     @ObservationIgnored var openRecent: (String) -> Void = { _ in }
@@ -108,6 +112,9 @@ final class AskWindowController {
     /// The top left corner the app itself last set; a move that leaves it is the user's.
     private var placed: NSPoint?
     private var placing = false
+    /// A height that came while a mouse button was down, set on the release.
+    private var heldHeight: CGFloat?
+    private var releaseTimer: Timer?
     /// When a timecode was last followed; the clicks that its consequences cause elsewhere do not close the window.
     private var lastCitation: Date?
 
@@ -268,6 +275,7 @@ final class AskWindowController {
                 ).rows
                 if let number = Int(text), rows.indices.contains(number - 1) { openChat(rows[number - 1].chat) }
             case "pin": togglePin()
+            case "textdown": pressAnswerText(at: Double(text) ?? 0.5)
             case "stop": stopAnswer()
             case "recent":
                 let rows = AskLayout.recent(assistant.previews(entries: center.entries))
@@ -285,6 +293,36 @@ final class AskWindowController {
                 send()
             default: UIProbe.log("hook unknown=ask:\(name)")
             }
+        }
+
+        /// `ask:textdown[:<share>]`: a press on the answer text, `share` of the way down the answer area (half by
+        /// default), released 400 ms later, posted into the app's own event queue (no Accessibility permission). The
+        /// release is fired from the run loop's common modes so it also runs inside the text's selection tracking.
+        private func pressAnswerText(at share: Double) {
+            let frame = model.answerFrame
+            guard let host = panel.contentView, frame.width > 0, frame.height > 0 else {
+                return UIProbe.log("hook refused=ask:textdown reason=no answer")
+            }
+            let point = host.convert(NSPoint(x: frame.minX + 60, y: frame.minY + frame.height * share), to: nil)
+            let window = panel.windowNumber
+            UIProbe.log("ask textdown x=\(Int(point.x)) y=\(Int(point.y))")
+            Self.postMouse(.leftMouseDown, at: point, window: window)
+            let release = Timer(timeInterval: 0.4, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    Self.postMouse(.leftMouseUp, at: point, window: window)
+                    UIProbe.log("ask textup")
+                }
+            }
+            RunLoop.main.add(release, forMode: .common)
+        }
+
+        private static func postMouse(_ type: NSEvent.EventType, at point: NSPoint, window: Int) {
+            guard
+                let event = NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            else { return }
+            NSApp.postEvent(event, atStart: false)
         }
     #endif
 
@@ -494,11 +532,37 @@ final class AskWindowController {
     }
 
     /// The content got taller or shorter: the panel follows, and what that does to its top is not the user's doing.
+    /// While a mouse button is down the height waits and is set once on the release (`AskLayout.heightStep`).
     private func resize(to height: CGFloat) {
-        placing = true
-        panel.setHeight(height)
-        placing = false
-        placed = panel.topLeft
+        let pressed = NSEvent.pressedMouseButtons & 1 != 0
+        switch AskLayout.heightStep(content: height, current: panel.frame.height, pressed: pressed) {
+        case .keep: return
+        case .hold(let next):
+            heldHeight = next
+            waitForRelease()
+        case .apply(let next):
+            heldHeight = nil
+            UIProbe.log("ask window height=\(Int(next))")
+            placing = true
+            panel.setHeight(next)
+            placing = false
+            placed = panel.topLeft
+        }
+    }
+
+    /// Polls for the release from the run loop's common modes, so it also runs during a selection's mouse tracking.
+    private func waitForRelease() {
+        guard releaseTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                self.releaseTimer?.invalidate()
+                self.releaseTimer = nil
+                if let held = self.heldHeight { self.resize(to: held) }
+            }
+        }
+        releaseTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     /// A move that did not come from the app is the user dragging the title: that place is kept for the screen.
@@ -606,7 +670,6 @@ struct AskView: View {
     let assistant: Assistant
     let center: CaptureCenter
     @FocusState private var composing: Bool
-    @State private var selection: TextSelection?
     /// The height the answer's content wants, and the tallest the area has been while an answer is written.
     @State private var contentHeight: CGFloat = 120
     @State private var grown: CGFloat = 0
@@ -786,13 +849,23 @@ struct AskView: View {
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
             } action: {
-                contentHeight = $0
+                let next = AskLayout.fit($0)
+                guard next != contentHeight else { return }
+                contentHeight = next
+                UIProbe.log("ask content=\(Int(next))")
             }
         }
         .scrollPosition($position)
         .defaultScrollAnchor(follows ? .bottom : nil, for: .sizeChanges)
         .scrollIndicators(.automatic)
         .frame(height: height)
+        #if DEBUG
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .global)
+            } action: {
+                model.answerFrame = $0
+            }
+        #endif
         .animation(Motion.settle, value: messages.count)
         .onChange(of: height) { _, now in
             grown = now
@@ -926,7 +999,7 @@ struct AskView: View {
         let placeholder = (assistant.conversation(ids)?.messages.isEmpty ?? true) ? "Ask a question" : "Ask a follow-up"
         let canSend = !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !ids.isEmpty
         return HStack(alignment: .bottom, spacing: 8) {
-            TextField(placeholder, text: $model.draft, selection: $selection, axis: .vertical)
+            TextField(placeholder, text: $model.draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(Typeface.body)
                 .foregroundStyle(Palette.ink)
@@ -935,7 +1008,7 @@ struct AskView: View {
                 .onSubmit { send(ids) }
                 .onKeyPress(.return, phases: .down) { press in
                     guard press.modifiers.contains(.option) || press.modifiers.contains(.shift) else { return .ignored }
-                    insertLineBreak(into: &model.draft, selection: &selection)
+                    insertLineBreakAtCursor()
                     return .handled
                 }
                 .padding(.vertical, 14)
